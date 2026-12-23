@@ -1,0 +1,9 @@
+data/
+workspace/
+*.db
+*.db-shm
+*.db-wal
+node_modules/
+*.tsbuildinfo
+.personalharness/
+auth.json

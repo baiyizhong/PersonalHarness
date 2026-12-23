@@ -1,0 +1,74 @@
+import { lstatSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { createModel, OpenAICompatibleModel } from './model.ts';
+import type { Provider } from './types.ts';
+
+function object(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readSettings(file: string, secret: boolean): Record<string, unknown> | undefined {
+    const name = path.basename(file);
+    let stat;
+    try { stat = lstatSync(file); }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !secret) return undefined;
+        throw new Error('无法访问 ' + name + '，请确认文件存在且可读');
+    }
+    if (!stat.isFile()) throw new Error(name + ' 必须是普通文件');
+    if (secret && process.platform !== 'win32' && (stat.mode & 0o077)) {
+        throw new Error('auth.json 权限过宽，请设置为 0600');
+    }
+    let source: string;
+    try { source = readFileSync(file, 'utf8'); }
+    catch { throw new Error('无法读取 ' + name); }
+    // Parse errors can include a fragment of the credential. Never propagate the raw error.
+    let parsed: unknown;
+    try { parsed = JSON.parse(source); }
+    catch { throw new Error(name + ' JSON 格式错误'); }
+    if (!object(parsed)) throw new Error(name + ' 需要 JSON 对象');
+    return parsed;
+}
+
+export function configuredModel(
+    env: NodeJS.ProcessEnv = process.env,
+    file = path.join(homedir(), '.personalharness', 'config.json'),
+): Provider {
+    // Old offline scripts must not silently send their inputs to a paid endpoint.
+    if (env.HARNESS_MODEL_MODE && env.HARNESS_MODEL_MODE !== 'real') {
+        throw new Error('已移除本地演示模式。确认使用真实模型后，请取消设置 HARNESS_MODEL_MODE');
+    }
+    if (env.LLM_API_KEY !== undefined || env.OPENAI_API_KEY !== undefined) return createModel(env);
+
+    const settings = readSettings(file, false);
+    if (!settings) throw new Error('未配置模型，请设置 LLM_API_KEY，或配置 ~/.personalharness/config.json 和 auth.json');
+    const { defaultProvider: id, defaultModel: model, providers } = settings;
+    if (typeof id !== 'string' || !id.trim() || typeof model !== 'string' || !model.trim() ||
+        !object(providers) || !Object.hasOwn(providers, id)) {
+        throw new Error('请检查 config.json 中的 defaultProvider、defaultModel 和 providers');
+    }
+    const provider = providers[id];
+    if (!object(provider) || provider.type !== 'openai-compatible' || typeof provider.baseUrl !== 'string') {
+        throw new Error('config.json 中的服务需要 openai-compatible 类型和 baseUrl');
+    }
+    const url = URL.parse(provider.baseUrl);
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+        throw new Error('文件配置需要无凭据、无查询参数的 HTTPS 接口');
+    }
+    // A changed endpoint must not silently receive an existing provider's credentials.
+    const auth = readSettings(path.join(path.dirname(file), 'auth.json'), true);
+    const entry = auth && Object.hasOwn(auth, id) ? auth[id] : undefined;
+    if (!object(entry) || entry.type !== 'api_key' || typeof entry.key !== 'string' || !entry.key.trim()) {
+        throw new Error('auth.json 缺少当前服务的有效 API 密钥');
+    }
+    if (entry.origin !== url.origin) throw new Error('auth.json 的 origin 与模型接口不一致');
+    return new OpenAICompatibleModel({ baseUrl: url.href, model: model.trim(), apiKey: entry.key.trim() });
+}
+
+export function describeModel(provider: Provider) {
+    if (provider instanceof OpenAICompatibleModel) {
+        return { modelMode: 'real', model: provider.model, origin: new URL(provider.baseUrl).origin };
+    }
+    return { modelMode: 'custom' };
+}

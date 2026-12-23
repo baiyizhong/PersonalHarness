@@ -1,0 +1,11 @@
+{
+  "name": "@personal-harness/core",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "license": "Apache-2.0",
+  "exports": "./src/index.ts"
+}
