@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>一步一步构建你的个人Harness。</strong>
+  <strong>一步一步构建你的个人Harness</strong>
 </p>
 
 <p align="center">
