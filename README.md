@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>在终端运行 Agent，写入由你审批。</strong>
+  <strong>一步一步构建你的个人Harness。</strong>
 </p>
 
 <p align="center">
@@ -15,9 +15,11 @@
 
 ## 快速开始
 
-在项目根目录使用 **Node.js 24+** 和 **pnpm**。安装后即可运行，无需编译。
+准备好 **Node.js 24+** 和 **pnpm**，克隆仓库后即可安装运行，无需编译。想在自己的仓库里继续开发，可以先 [Fork 到自己的账号](https://github.com/baiyizhong/PersonalHarness/fork)，再将下面的 `baiyizhong` 换成你的 GitHub 用户名。
 
 ```bash
+git clone https://github.com/baiyizhong/PersonalHarness.git
+cd PersonalHarness
 pnpm install --frozen-lockfile
 ./ph --help
 ./ph tools
