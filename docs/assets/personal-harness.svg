@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1120 300" width="1120" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">PersonalHarness</title>
+  <desc id="desc">Personal agent runtime for Node.js, TypeScript and SQLite. A terminal key sits above two connected layers.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2=".35">
+      <stop stop-color="#0a1123"/><stop offset=".68" stop-color="#101e38"/><stop offset="1" stop-color="#0e1b30"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#1de3c0" stop-opacity=".27"/><stop offset="1" stop-color="#1796bc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cap" x1=".15" y1="0" x2=".85" y2="1">
+      <stop stop-color="#c6fff2"/><stop offset=".54" stop-color="#62f1d2"/><stop offset="1" stop-color="#30d7bd"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#21b19e"/><stop offset=".49" stop-color="#2ac9aa"/><stop offset=".51" stop-color="#139e9c"/><stop offset="1" stop-color="#087582"/>
+    </linearGradient>
+    <linearGradient id="plate" x1=".1" y1="0" x2=".9" y2="1">
+      <stop stop-color="#315378"/><stop offset=".56" stop-color="#193857"/><stop offset="1" stop-color="#125268"/>
+    </linearGradient>
+    <pattern id="mesh" width="80" height="40" patternUnits="userSpaceOnUse">
+      <path d="M0 0 80 40M0 40 80 0" stroke="#a2c9f7" stroke-opacity=".11" stroke-width=".9"/>
+      <circle cx="40" cy="20" r="1.4" fill="#aecffc" fill-opacity=".38"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop offset=".47" stop-color="black"/><stop offset=".78" stop-color="white"/>
+    </linearGradient>
+    <mask id="right"><rect width="1120" height="300" fill="url(#fade)"/></mask>
+    <clipPath id="card"><rect width="1120" height="300" rx="21"/></clipPath>
+    <path id="tile" d="M-109 -8 -14 -56 Q0 -63 14 -56 L109 -8 Q124 0 109 8 L14 56 Q0 63 -14 56 L-109 8 Q-124 0 -109 -8Z"/>
+    <path id="wall" d="M-116.5 0 V14 Q-116.5 18 -109 22 L-14 70 Q0 77 14 70 L109 22 Q116.5 18 116.5 14 V0Z"/>
+    <g id="layer" stroke-linejoin="round">
+      <use xlink:href="#wall" fill="#0b223d" stroke="#497d99" stroke-width="1.5"/>
+      <use xlink:href="#tile" fill="url(#plate)" stroke="#68aabf" stroke-width="1.6"/>
+      <path d="m-83 26 13 6.5m6 3 4 2" stroke="#65f8da" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="m36 52 48 -24" stroke="#367189" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="port">
+      <circle r="11" fill="#49eacc" opacity=".14"/>
+      <circle r="5.5" fill="#102b41" stroke="#6aebd8" stroke-width="1.4"/>
+      <circle r="2" fill="#90ffdf"/>
+    </g>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="1120" height="300" fill="url(#bg)"/>
+    <ellipse cx="896" cy="140" rx="348" ry="250" fill="url(#glow)"/>
+    <rect width="1120" height="300" fill="url(#mesh)" mask="url(#right)"/>
+    <g stroke="#54ddda" stroke-width="1.6" opacity=".68" fill="none">
+      <path d="M840 140 739 89 693 112M906 111 1048 40 1140 86M909 186 1014 239 1140 176M846 171 706 241 656 216"/>
+      <path d="M888 150 1100 256M888 150 1103 42M888 150 652 32M888 150 602 293" stroke-dasharray="3 8" opacity=".62"/>
+    </g>
+    <use xlink:href="#port" x="693" y="112"/><use xlink:href="#port" x="1048" y="40"/>
+    <use xlink:href="#port" x="1014" y="239"/><use xlink:href="#port" x="706" y="241"/>
+    <g transform="translate(878 0)">
+      <ellipse cy="222" rx="110" ry="35" fill="#030919" opacity=".32"/>
+      <use xlink:href="#layer" y="191"/>
+      <use xlink:href="#layer" y="146"/>
+      <use xlink:href="#wall" y="99" fill="url(#edge)" stroke="#51e2c9"/>
+      <use xlink:href="#tile" y="99" fill="url(#cap)" stroke="#baffef" stroke-width="2.2"/>
+      <g transform="matrix(1 .5 -1 .5 0 98)" fill="none" stroke="#0b3040" stroke-linejoin="round" stroke-linecap="round" stroke-width="9">
+        <path d="M-29 -20 -7 0 -29 20M6 20H33"/>
+      </g>
+    </g>
+    <g transform="translate(59 0)">
+      <path d="M0 73 10 51h7L7 73zm13 0 10-22h7L20 73zm13 0 10-22h7L33 73z" fill="#68f0d5"/>
+      <text x="58" y="69" font-family="Menlo,Consolas,monospace" font-size="18" font-weight="600" letter-spacing="3" fill="#c5d6f0">AGENT RUNTIME</text>
+      <text x="-4" y="168" font-family="Arial,Helvetica,sans-serif" font-size="78" font-weight="700" letter-spacing="-3.5" fill="#f5f9ff">Personal<tspan fill="#68f0d5">Harness</tspan></text>
+      <g font-family="Menlo,Consolas,monospace" font-size="21" fill="#d1e1f4">
+        <text y="237">Node.js 24+</text><text x="199" y="237">TypeScript</text><text x="376" y="237">SQLite</text>
+        <path d="m168 218 -8 23m185 -23 -8 23" stroke="#4fbcae" stroke-width="2.5"/>
+      </g>
+    </g>
+  </g>
+</svg>

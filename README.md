@@ -1,65 +1,130 @@
-# PersonalHarness v0.2
+<h1 align="center">
+  <img src="docs/assets/personal-harness.svg" width="100%" alt="PersonalHarness · 基于 Node.js 24、TypeScript 和 SQLite 的个人 Agent 运行时">
+</h1>
 
-基于 Node.js 24 和 TypeScript 的个人 Agent 运行时。通过 `ph` 命令行使用，也可以在 Node.js 进程内调用 Core。
+<p align="center">
+  <strong>在终端运行 Agent，写入由你审批。</strong>
+</p>
 
-[v0.1 与 v0.2 设计回顾](docs/v0.1-v0.2.md) · [架构与接口](docs/architecture.md) · [版本路线图](docs/roadmap.md)
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#写入审批">审批</a> ·
+  <a href="#命令速查">命令速查</a> ·
+  <a href="#数据与模型">模型配置</a>
+</p>
 
 ## 快速开始
 
-使用 Node.js 24+ 和 pnpm。根目录的 package.json 固定 pnpm 版本。首次安装会建立工作区包的本地链接。Node 直接运行可擦除类型的 TypeScript 源码，无需先编译。
+在项目根目录使用 **Node.js 24+** 和 **pnpm**。安装后即可运行，无需编译。
 
 ```bash
 pnpm install --frozen-lockfile
 ./ph --help
-./ph --version
 ./ph tools
 ```
 
-按[模型配置说明](#数据与模型)设置服务和密钥后再运行下面的命令。`ph model` 只检查本地配置，`ph run` 会将会话内容发送给配置的服务，可能产生费用。
+列出工具和运行离线测试都**无需密钥**。用 `pnpm check` [验证本地安装](#开发与验证)。
+
+### 让模型执行第一个任务
+
+按[数据与模型](#数据与模型)配置服务和密钥。`./ph model` 只检查本地配置，`./ph run` 会向模型服务发送会话历史和工具结果，可能产生费用。
 
 ```bash
 ./ph model
-./ph run demo "计算 12*8"
+./ph run demo "用计算器算 12*8"
+./ph run demo "把结果除以 3"
 ./ph history demo
 ```
 
-`./ph`、`pnpm exec ph`、`pnpm ph` 和 `pnpm start` 都使用 [同一个 CLI 入口](packages/cli/bin/ph.js)。无参数时显示帮助。v0.2 每次执行一条命令，重复使用同一个会话 ID 即可接续历史。
+`demo` 是你取的**会话名**。沿用它，模型就能看到上一次得到的 `96`，继续算出 `32`。换个名字即可开始新对话。
 
-### 试用审批
+> [!TIP]
+> 同一个会话可以包含多次运行。用 `sessionId` 接续对话，用每次运行返回的 `runId` 审批写入或查看执行记录。
 
-以下示例会请求模型。若模型发起写入，先查看待审批操作。只想离线验证流程时，运行 `pnpm check`。
+## 写入审批
 
-```bash
-./ph run demo "写入 hello.txt 内容为你好"
-./ph sessions
-./ph pending demo
-```
-
-核对操作、目标文件及内容后，将下方的 `run_...` 换成返回的 **runId**。如不想执行，使用 `deny`。
+试着让模型在工作区创建一个文件。默认工作区是仓库下的 `workspace/`。
 
 ```bash
-./ph approve run_... approve
-./ph events run_...
-./ph run demo "读取 hello.txt"
+./ph run notes "写入 a.txt，内容为你好"
+./ph pending notes
 ```
 
-批准或拒绝仅对该笔调用有效。审批有效期 10 分钟。批准后会继续原任务并可能再次请求模型。CLI 将运行结果作为 JSON 输出，脚本应检查 `status`、`error`、`runId`。审批尚未处理时状态为 `waiting_approval`。无效命令或缺少参数会返回非零退出码。
+如果状态是 `waiting_approval`，文件还没有写入。核对路径和内容，把下面的 `run_...` 换成实际的 `runId`。在 **10 分钟内**选择批准或拒绝。
+
+| 你的选择 | 命令 | 结果 |
+| --- | --- | --- |
+| 批准 | `./ph approve run_... approve` | 执行这次写入，继续原任务 |
+| 拒绝 | `./ph approve run_... deny` | 取消任务，跳过这次写入 |
+
+批准后，模型可能继续请求工具。每次批准只对当前这笔操作有效。用 `./ph events run_...` 查看模型决策、工具调用和审批结果。
+
+> [!WARNING]
+> 写入可能覆盖已有文件。审批期间如果文件被其他程序修改，当前版本不会检测变更。请在批准前确认文件内容。
+
+## 命令速查
+
+| 命令 | 用途 | 需要模型配置 |
+| --- | --- | :---: |
+| `./ph run <sessionId> "消息"` | 开始或接续会话 | 是 |
+| `./ph approve <runId> approve\|deny` | 处理一笔审批 | 是 |
+| `./ph model` | 查看模型 ID 和接口来源 | 是 |
+| `./ph tools` | 查看工具参数和审批要求 | 否 |
+| `./ph sessions` | 列出最近会话 | 否 |
+| `./ph history <sessionId>` | 查看会话消息 | 否 |
+| `./ph pending <sessionId>` | 查看最近一笔待审批操作 | 否 |
+| `./ph events <runId>` | 查看单次运行的事件和用量 | 否 |
+
+<details>
+<summary><strong>脚本调用、返回状态与限流重试</strong></summary>
+
+`./ph`、`pnpm exec ph`、`pnpm ph` 和 `pnpm start` 都使用[同一个 CLI 入口](packages/cli/bin/ph.js)。无参数时显示帮助，`./ph --version` 显示当前版本。在其他目录可以使用绝对路径，或在 PATH 中为 `ph` 建立符号链接。
+
+`run` 和 `approve` 返回 JSON。脚本应检查 `status`、`error` 和 `runId`。任务可能返回 `succeeded`、`waiting_approval`、`failed` 或 `cancelled`。无效命令、缺少参数或配置错误会返回非零退出码。
+
+`MODEL_RESPONDED` 事件记录模型名称、重试次数及服务返回的 Token 用量。仅 HTTP 429 会触发重试，最多两次，优先采用 `Retry-After` 并遵守单轮超时。重试只针对当前模型请求，已执行的工具不会因此重放。
+
+</details>
 
 ## 数据与模型
 
-运行 `ph model` 查看模型 ID 和接口来源。CLI 只使用已配置的模型。
+**选一种配置方式即可。** 显式设置任意一个密钥环境变量时，CLI 只读取环境变量。两个密钥变量都未设置时，CLI 读取用户目录中的配置文件。缺少有效配置会报错。
 
-1. 显式设置 `LLM_API_KEY` 或 `OPENAI_API_KEY` 时只使用环境变量。没有有效密钥时会报错，若要使用文件配置请取消设置这两个变量。
-2. 未设置密钥变量时读取用户主目录下的 `.personalharness/config.json` 和 `.personalharness/auth.json`。使用文件配置时，环境中的模型名或地址不会覆盖文件内容。
-3. 配置缺失、凭据权限过宽或地址不匹配时，`ph model`、`ph run` 和 `ph approve` 会报错。查看工具、会话、历史、事件和待审批操作无需模型配置。
+### 环境变量
 
-旧脚本若设置了本地演示模式，CLI 会中止模型操作，避免意外发起真实请求。确认可以使用真实服务后，移除脚本中的 `HARNESS_MODEL_MODE` 设置，并在当前 shell 执行 `unset HARNESS_MODEL_MODE`。
+在当前终端设置与目标服务匹配的 `LLM_API_KEY`，再指定服务地址和模型。以下示例使用 EdgeFn。
+
+```bash
+export LLM_BASE_URL="https://api.edgefn.net/v1"
+export LLM_MODEL="DeepSeek-V4-Flash"
+./ph model
+```
+
+<details>
+<summary><strong>变量别名、默认值和旧脚本迁移</strong></summary>
+
+| 变量 | 说明 |
+| --- | --- |
+| `LLM_API_KEY` | 模型密钥。仅设置该变量时默认请求 DeepSeek 官方接口 |
+| `LLM_BASE_URL` | OpenAI 兼容接口根地址，CLI 会追加 `/chat/completions` |
+| `LLM_MODEL` | 模型 ID，默认 `deepseek-chat` |
+
+也支持 `OPENAI_API_KEY`、`OPENAI_BASE_URL` 和 `OPENAI_MODEL`，同类变量优先读取 `LLM_*`。仅使用 `OPENAI_API_KEY` 时必须显式设置服务地址。请求前请用 `./ph model` 确认接口来源和模型。
+
+旧脚本若启用了本地演示模式，CLI 会中止模型操作。确认可以使用真实服务后，移除脚本中的 `HARNESS_MODEL_MODE` 设置并执行 `unset HARNESS_MODEL_MODE`。
+
+</details>
 
 ### 在另一台机器上使用
 
-将以下两个文件通过可信方式复制到新机器的用户主目录下的 `.personalharness` 文件夹。macOS 和 Linux 使用 `~/.personalharness/`，Windows 通常为 `%USERPROFILE%\.personalharness\`。也可以只复制非敏感配置，在新机器重新填写密钥。
+将 `config.json` 和 `auth.json` 通过可信方式迁移到用户主目录的 `.personalharness/`，或仅复制配置并在新机器重新填写密钥。仅迁移模型配置无需复制数据库和工作区。
 
-`config.json` 保存模型和接口信息。
+<details>
+<summary><strong>查看完整的 config.json、auth.json 示例和权限设置</strong></summary>
+
+macOS 和 Linux 使用 `~/.personalharness/`，Windows 通常使用 `%USERPROFILE%\.personalharness`。先取消设置 `LLM_API_KEY` 和 `OPENAI_API_KEY`。文件模式下，环境中的服务地址和模型名不会覆盖配置文件。
+
+**config.json** 保存服务和默认模型。
 
 ```json
 {
@@ -74,7 +139,7 @@ pnpm install --frozen-lockfile
 }
 ```
 
-`auth.json` 保存明文密钥。请用实际密钥替换示例中的占位符，禁止提交到代码仓库。服务名必须与 defaultProvider 对应。origin 填写 HTTPS 协议、主机和非默认端口，不包含 /v1 路径。更换服务地址时需重新确认凭据对应的目标。
+**auth.json** 保存明文密钥。请替换占位符，切勿将密钥提交到仓库。服务名需匹配 `defaultProvider`。`origin` 包含 HTTPS 协议、主机和非默认端口，省略路径。服务地址与凭据来源不匹配时，CLI 会拒绝加载。
 
 ```json
 {
@@ -91,48 +156,45 @@ pnpm install --frozen-lockfile
 ```bash
 chmod 700 ~/.personalharness
 chmod 600 ~/.personalharness/config.json ~/.personalharness/auth.json
+./ph model
 ```
 
-CLI 在需要模型时加载配置。运行 `ph model` 检查生效的服务和模型。仅迁移模型配置时无需复制数据库或工作区。工作区文件工具对 `.personalharness/auth.json` 和 `.personalharness/config.json` 禁止读写。
+工作区文件工具禁止直接读写这两个文件。CLI 在需要模型时加载配置。
 
-`ph events <runId>` 的 MODEL_RESPONDED 事件包含模型名称、429 重试次数，以及服务返回的输入、输出和总 Token 数（如有）。仅在收到 HTTP 429 时重试当前模型请求，最多两次，优先使用 Retry-After，仍受单轮总超时限制。工具执行和写入审批不会因这种重试重放。
+</details>
 
-| 环境变量 | 作用 |
-|---|---|
-| `HARNESS_DB` | 默认使用仓库下的 `data/harness.db`，保留 Node v0.1 数据 |
-| `HARNESS_WORKSPACE` | 默认使用仓库下的 `workspace/`，不随终端当前目录切换 |
-| `LLM_BASE_URL` | OpenAI 兼容接口根地址，程序会追加 `/chat/completions` |
-| `LLM_MODEL` | 服务商提供的模型 ID，默认 `deepseek-chat` |
-| `LLM_API_KEY` | 模型凭据，设置该变量且未指定接口时使用 DeepSeek 默认地址 |
+### 隔离不同项目
 
-也支持 `OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY`，同类变量优先读取 `LLM_*`。当仅使用 `OPENAI_API_KEY` 作为密钥时必须显式设置接口地址，避免将其他客户端的凭据发往默认服务。请在当前 shell 中安全设置密钥并使用可信接口。
-
-每次模型请求都会携带该会话全部历史，包括工具返回的内容。Node 版的会话按数据库和会话 ID 查找。仅切换工作区不会隔离会话。建议为每个项目使用独立数据库并把数据库放在项目之外。
+默认数据库是仓库下的 `data/harness.db`，兼容 Node v0.1 数据。**只切换工作区仍会共享同名会话。** 建议每个项目使用独立的数据库，并把数据库放在工作区之外。
 
 ```bash
 export HARNESS_WORKSPACE="$HOME/Projects/example"
 export HARNESS_DB="$HOME/.personalharness/example.db"
-ph run example "列出工作区文件"
+./ph run example "列出工作区文件"
 ```
 
-从其他目录使用时，可通过绝对路径运行仓库内的 `ph`，或在 PATH 中为它建立符号链接。v0.2 新建的审批会检查工作区路径。旧版审批缺少此信息，请在原工作区处理。
+默认工作区不会随终端目录切换。v0.2 新建的审批会检查工作区路径，旧版审批请在原工作区处理。SQLite 以明文保存消息、工具参数、输出和事件。
 
 ## 开发与验证
 
-```bash
-pnpm typecheck
-pnpm test
-pnpm check
-```
+[Agent Loop](packages/core/src/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/approval.ts) 保存进度。批准后，原任务从工具执行处继续。
 
-`pnpm check` 依次执行严格类型检查、冒烟测试以及 CLI 和 Core 测试。测试使用临时 SQLite、隔离工作区和本地 HTTP 模拟服务。
+**v0.2** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。交互式 CLI、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
 
-### 真实模型验收
+| 命令 | 验证范围 |
+| --- | --- |
+| `pnpm typecheck` | 严格 TypeScript 类型检查 |
+| `pnpm test` | 冒烟测试、CLI 和 Core 回归 |
+| `pnpm check` | 类型检查与全部离线测试，使用临时 SQLite 和本地 HTTP 服务 |
+| `pnpm run test:live` | **产生真实 API 用量**，验证对话、跨进程续接、工具调用及写入审批 |
 
-`pnpm run test:live` 使用当前配置的真实接口运行 CLI 端到端测试，会产生 API 用量。默认 `pnpm check` 不执行该脚本。测试发送随机会话标识和临时文件内容，检查模型对话、会话续接、工具调用、跨进程批准与拒绝。结束时清理临时数据库和文件。
+真实模型测试会发送随机会话标识和临时文件内容，结束后清理测试数据库和工作区。
 
-## 当前范围
+---
 
-- 5 个内置工具覆盖文件列表、读取、写入、计算及白名单命令。命令不经过 shell 解释器，尚无进程沙箱。仅在可信目录运行。
-- 审批允许覆盖已有文件。当前 Node 版不检查审批期间原文件是否被外部修改。工具参数、输出和事件在 SQLite 中明文存储。
-- 连续交互、流式输出、自动上下文压缩、长期记忆、MCP 均属于后续阶段。
+<p align="center">
+  <a href="docs/architecture.md">架构与接口</a> ·
+  <a href="docs/v0.1-v0.2.md">版本回顾</a> ·
+  <a href="docs/edgefn-e2e.md">模型验收</a> ·
+  <a href="docs/roadmap.md">路线图</a>
+</p>
