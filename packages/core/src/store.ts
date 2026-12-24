@@ -5,7 +5,7 @@ import { nowIso } from './types.ts';
 
 import type {
     EventPayloads, EventType, HarnessEvent, Message, NewMessage,
-    Resolution, RunStatus, Session, ToolArgs,
+    Resolution, RunStatus, Session, ToolArgs, ToolCall,
 } from './types.ts';
 
 export interface PendingTool {
@@ -13,6 +13,7 @@ export interface PendingTool {
     args: ToolArgs;
     step: number;
     workspace?: string;
+    callId?: string;
 }
 export interface NewRun {
     id: string;
@@ -87,6 +88,7 @@ export class Store {
                 tool_call_id TEXT,
                 tool_name TEXT,
                 tool_args_json TEXT,
+                tool_calls_json TEXT,
                 created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS events (
@@ -114,7 +116,7 @@ export class Store {
         `);
         // Only add missing columns on older databases. Surface real migration errors.
         for (const [table, columns] of Object.entries({
-            messages: ['tool_name', 'tool_args_json'],
+            messages: ['tool_name', 'tool_args_json', 'tool_calls_json'],
             approvals: ['call_id'],
         })) {
             const names = new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
@@ -165,26 +167,29 @@ export class Store {
         };
     }
 
-    addMessage({ sessionId, runId, role, content, toolCallId = null, toolName = null, toolArgs = null }: NewMessage) {
+    addMessage({ sessionId, runId, role, content, toolCallId = null, toolName = null, toolArgs = null, toolCalls }: NewMessage) {
         this.ensureSession(sessionId);
         this.db.prepare(`
-            INSERT INTO messages(session_id, run_id, role, content, tool_call_id, tool_name, tool_args_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages(session_id, run_id, role, content, tool_call_id, tool_name, tool_args_json, tool_calls_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(sessionId, runId ?? null, role, content, toolCallId, toolName,
-            toolArgs == null ? null : JSON.stringify(toolArgs), nowIso());
+            toolArgs == null ? null : JSON.stringify(toolArgs), toolCalls ? JSON.stringify(toolCalls) : null, nowIso());
     }
 
-    getMessages(sessionId: string): Message[] {
+    getMessages(sessionId: string, runId?: string): Message[] {
         const rows = this.db.prepare(`
             SELECT role, content, tool_call_id AS toolCallId, tool_name AS toolName,
-                   tool_args_json AS toolArgsJson
-            FROM messages WHERE session_id = ? ORDER BY id
-        `).all(sessionId) as (Omit<Message, 'toolArgs'> & { toolArgsJson: string | null })[];
+                   tool_args_json AS toolArgsJson, tool_calls_json AS toolCallsJson
+            FROM messages WHERE session_id = ? ${runId ? 'AND run_id = ?' : ''} ORDER BY id
+        `).all(...(runId ? [sessionId, runId] : [sessionId])) as (Omit<Message, 'toolArgs' | 'toolCalls'> & {
+            toolArgsJson: string | null; toolCallsJson: string | null;
+        })[];
         return rows.map((row) => ({
             role: row.role,
             content: row.content,
             toolCallId: row.toolCallId,
             toolName: row.toolName,
+            ...(row.toolCallsJson ? { toolCalls: JSON.parse(row.toolCallsJson) as ToolCall[] } : {}),
             toolArgs: row.toolArgsJson ? JSON.parse(row.toolArgsJson) : null,
         }));
     }

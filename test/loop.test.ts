@@ -15,16 +15,19 @@ test('the loop resumes at the next step and stops at approval without executing 
         risk: 'read', requiresApproval: false, async execute() { throw new Error('unexpected execution'); },
     };
     const outcome = await agentLoop({ step: 2, toolCalls: 1 }, {
-        maxSteps: 5,
+        maxSteps: 5, maxToolCalls: 4,
         registry: { list: () => [tool] },
         model: { async decide() { return { kind: 'tool_call', toolName: tool.id, args: {}, callId: 'c' }; } },
         beginStep(step) { trace.push('begin ' + step); return []; },
         onResponse(step) { trace.push('response ' + step); },
-        prepareTool(_, { step, toolCalls }) {
-            trace.push('prepare ' + toolCalls);
-            return { kind: step === 3 ? 'allow' : 'approval', tool };
+        recordCalls() {},
+        skip() { assert.fail('unexpected skip'); },
+        async dispatch(calls, { step, toolCalls }) {
+            trace.push('prepare ' + (toolCalls + 1));
+            if (step === 4) return { kind: 'approval', step, tool, call: calls[0]! };
+            trace.push('execute');
+            return { kind: 'done', toolCalls: toolCalls + 1 };
         },
-        async executeTool() { trace.push('execute'); return { ok: true, value: 'done' }; },
     });
     assert.equal(outcome.kind, 'approval');
     assert.deepEqual(trace, ['begin 3', 'response 3', 'prepare 2', 'execute', 'begin 4', 'response 4', 'prepare 3']);
@@ -91,16 +94,17 @@ test('approval consumes one tool slot even when a new runtime resumes the run', 
         async decide() { return { kind: 'tool_call', toolName: 'workspace.list', args: {}, callId: 'list' }; },
     } });
     const result = await resumed.approve(pending.runId, 'approve');
-    assert.equal(result.status, 'failed');
+    assert.equal(result.status, 'incomplete');
     assert.match(result.error ?? '', /工具调用预算/);
     assert.equal(result.step, 2);
     assert.equal(result.toolCalls, 1);
-    assert.equal(store.getEvents(result.runId).filter(e => e.type === 'TOOL_FINISHED').length, 1);
+    assert.equal(store.getEvents(result.runId).filter(e => e.type === 'TOOL_FINISHED' && e.payload.ok).length, 1);
 });
 
 test('tool lookup, argument validation and policy all precede execution', async t => {
     let evaluations = 0;
-    const { runtime, store } = harness(t, async messages => ({
+    const { runtime, store } = harness(t, async messages => messages.at(-1)?.role === 'tool'
+        ? { kind: 'final', content: 'adjusted' } : ({
         kind: 'tool_call', callId: 'c', toolName: messages[0]?.content === 'unknown' ? 'unknown' : 'calculator',
         args: messages[0]?.content === 'invalid' ? {} : { expression: '1+2' },
     }), {
@@ -108,10 +112,13 @@ test('tool lookup, argument validation and policy all precede execution', async 
     });
     for (const [input, error] of [['unknown', /未知工具/], ['invalid', /缺少参数/], ['denied', /blocked/]] as const) {
         const run = await runtime.run(input, input);
-        assert.equal(run.status, 'failed');
-        assert.match(run.error ?? '', error);
-        assert.equal(run.toolCalls, input === 'denied' ? 1 : 0);
-        assert.ok(!store.getEvents(run.runId).some(e => e.type === 'TOOL_FINISHED'));
+        assert.equal(run.status, input === 'denied' ? 'failed' : 'succeeded');
+        assert.equal(run.toolCalls, 1);
+        const result = store.getMessages(input)[2]!;
+        assert.equal(result.toolCallId, 'c');
+        assert.match(result.content, error);
+        assert.equal(JSON.parse(result.content).recoverable, input !== 'denied');
+        assert.ok(!store.getEvents(run.runId).some(e => e.type === 'TOOL_FINISHED' && e.payload.ok));
     }
     assert.equal(evaluations, 1);
 });

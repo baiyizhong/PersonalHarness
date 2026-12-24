@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process';
 
 import type { Registry, Tool, ToolArgs, ToolSchema, ToolSpec } from './types.ts';
 
+export class ToolAccessError extends Error {}
+
 function text(value: unknown): string {
     if (typeof value !== 'string') throw new Error('需要字符串参数');
     return value;
@@ -150,12 +152,12 @@ export class ToolRegistry implements Registry {
         if (typeof requestedPath !== 'string' || requestedPath.trim() === '') throw new Error('路径不能为空');
         const target = path.resolve(this.workspace, requestedPath);
         if (target !== this.workspace && !target.startsWith(this.workspace + path.sep)) {
-            throw new Error('路径越出工作区');
+            throw new ToolAccessError('路径越出工作区');
         }
         // A workspace can contain the user's home directory, including our own credentials.
         if (path.basename(path.dirname(target)).toLowerCase() === '.personalharness' &&
             ['auth.json', 'config.json'].includes(path.basename(target).toLowerCase())) {
-            throw new Error('禁止通过工作区工具访问 PersonalHarness 配置或凭据');
+            throw new ToolAccessError('禁止通过工作区工具访问 PersonalHarness 配置或凭据');
         }
         // path.resolve 不解析符号链接，读写前逐级检查路径。
         let current = this.workspace;
@@ -165,19 +167,19 @@ export class ToolRegistry implements Registry {
             let stat;
             try { stat = lstatSync(current); }
             catch { continue; } // 不存在的路径：读操作稍后报错，写操作负责创建
-            if (stat.isSymbolicLink()) throw new Error('路径包含符号链接，已拒绝');
+            if (stat.isSymbolicLink()) throw new ToolAccessError('路径包含符号链接，已拒绝');
         }
         return target;
     }
 
     runReadonlyCommand(command: string): Promise<string> {
-        if (/[;&|><`$()]/.test(command)) throw new Error('命令包含被禁止的 shell 元字符');
+        if (/[;&|><`$()]/.test(command)) throw new ToolAccessError('命令包含被禁止的 shell 元字符');
         const argv = command.trim().split(/\s+/).filter(Boolean);
         const allowed = [
             ['pwd'], ['ls'], ['git', 'status'], ['git', 'diff'], ['node', '--version'], ['npm', '--version'],
         ];
         if (!allowed.some((candidate) => candidate.length === argv.length && candidate.every((value, i) => value === argv[i]))) {
-            throw new Error('命令不在只读允许列表中');
+            throw new ToolAccessError('命令不在只读允许列表中');
         }
         const [program, ...args] = argv;
         if (!program) throw new Error('命令不能为空');

@@ -1,6 +1,6 @@
 {
   "name": "personal-harness",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "PersonalHarness · Node.js 个人 Agent 运行时和命令行",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "ph": "node packages/cli/bin/ph.js",
     "typecheck": "tsc -p tsconfig.json",
     "check": "pnpm run typecheck && pnpm test",
+    "lesson": "node --test --test-name-pattern=walkthrough test/agent-loop.test.ts",
     "test:live": "node test/live.mjs"
   },
   "engines": {

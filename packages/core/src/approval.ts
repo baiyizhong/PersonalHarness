@@ -2,7 +2,7 @@ import { newId } from './ids.ts';
 import { argsHash } from './tools.ts';
 import { EventType, nowIso, RunStatus } from './types.ts';
 import type { PendingTool, Store } from './store.ts';
-import type { Registry, Resolution, Tool, ToolArgs } from './types.ts';
+import type { Registry, Resolution, Tool, ToolCall } from './types.ts';
 
 type ApprovalStore = Pick<Store, 'getPendingApproval' | 'createApproval' | 'resolveApproval' | 'updateRun' | 'addEvent'>;
 type Run = NonNullable<ReturnType<Store['getRun']>>;
@@ -27,8 +27,8 @@ export function openApproval(store: ApprovalStore, runId: string, pending: Pendi
 }
 
 type ApprovalOutcome =
-    | { kind: 'approved'; tool: Tool; args: ToolArgs; callId: string | null }
-    | { kind: 'cancelled' }
+    | { kind: 'approved'; tool: Tool; call: ToolCall }
+    | { kind: 'cancelled'; code: 'DENIED' | 'EXPIRED'; error: string }
     | { kind: 'failed'; error: string };
 
 function resolution(input: string, expiresAt: string): Resolution {
@@ -40,7 +40,7 @@ function resolution(input: string, expiresAt: string): Resolution {
     }
 }
 
-export function resolveApproval(store: ApprovalStore, registry: Registry, run: Run, input: string): ApprovalOutcome {
+export function resolveApproval(store: ApprovalStore, registry: Registry, run: Run, input: string, call: ToolCall | undefined): ApprovalOutcome {
     const runId = run.id;
     if (run.status !== RunStatus.WAITING_APPROVAL) throw new Error('没有待处理的审批');
     const approval = store.getPendingApproval(runId);
@@ -56,15 +56,17 @@ export function resolveApproval(store: ApprovalStore, registry: Registry, run: R
     store.addEvent(runId, EventType.APPROVAL_RESOLVED, { approvalId: approval.id, decision });
     if (decision !== 'approved') {
         const error = decision === 'expired' ? '审批已过期' : '用户拒绝了工具调用';
-        store.updateRun(runId, { status: RunStatus.CANCELLED, error });
-        return { kind: 'cancelled' };
+        store.updateRun(runId, { status: RunStatus.CANCELLED, pending_tool_json: null, error });
+        return { kind: 'cancelled', code: decision === 'expired' ? 'EXPIRED' : 'DENIED', error };
     }
 
     const tool = registry.get(approval.toolName);
-    if (!tool || argsHash(approval.args) !== approval.argsHash ||
+    if (!tool || !call || call.toolName !== tool.id || call.invalidArguments !== undefined ||
+        (approval.callId && call.callId !== approval.callId) || (pending?.callId && pending.callId !== call.callId) ||
+        argsHash(call.args) !== approval.argsHash || argsHash(approval.args) !== approval.argsHash ||
         (pending && (pending.toolName !== tool.id || argsHash(pending.args) !== approval.argsHash))) {
         return { kind: 'failed', error: '审批参数校验失败，未执行工具' };
     }
     store.updateRun(runId, { status: RunStatus.RUNNING, pending_tool_json: null });
-    return { kind: 'approved', tool, args: approval.args, callId: approval.callId };
+    return { kind: 'approved', tool, call };
 }
