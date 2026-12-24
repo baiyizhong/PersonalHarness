@@ -14,6 +14,7 @@ export interface PendingTool {
     step: number;
     workspace?: string;
     callId?: string;
+    limits?: { maxSteps: number; maxToolCalls: number };
 }
 export interface NewRun {
     id: string;

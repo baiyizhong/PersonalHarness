@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createModel, OpenAICompatibleModel } from './model.ts';
+import { resolveSettings, type Settings, type Overrides } from './settings.ts';
 import type { Provider } from './types.ts';
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -31,17 +32,28 @@ function readSettings(file: string, secret: boolean): Record<string, unknown> | 
     return parsed;
 }
 
-export function configuredModel(
+export function loadConfig(
     env: NodeJS.ProcessEnv = process.env,
     file = path.join(homedir(), '.personalharness', 'config.json'),
-): Provider {
+    overrides?: Overrides,
+) {
+    const source = readSettings(file, false);
+    const settings = resolveSettings(source ?? {}, env, overrides);
+    return { settings, provider: () => selectProvider(env, file, source, settings.model) };
+}
+
+export function configuredModel(env?: NodeJS.ProcessEnv, file?: string): Provider {
+    return loadConfig(env, file).provider();
+}
+
+function selectProvider(env: NodeJS.ProcessEnv, file: string, settings: Record<string, unknown> | undefined,
+    options: Settings['model']): Provider {
     // Old offline scripts must not silently send their inputs to a paid endpoint.
     if (env.HARNESS_MODEL_MODE && env.HARNESS_MODEL_MODE !== 'real') {
         throw new Error('已移除本地演示模式。确认使用真实模型后，请取消设置 HARNESS_MODEL_MODE');
     }
-    if (env.LLM_API_KEY !== undefined || env.OPENAI_API_KEY !== undefined) return createModel(env);
+    if (env.LLM_API_KEY !== undefined || env.OPENAI_API_KEY !== undefined) return createModel(env, options);
 
-    const settings = readSettings(file, false);
     if (!settings) throw new Error('未配置模型，请设置 LLM_API_KEY，或配置 ~/.personalharness/config.json 和 auth.json');
     const { defaultProvider: id, defaultModel: model, providers } = settings;
     if (typeof id !== 'string' || !id.trim() || typeof model !== 'string' || !model.trim() ||
@@ -63,7 +75,7 @@ export function configuredModel(
         throw new Error('auth.json 缺少当前服务的有效 API 密钥');
     }
     if (entry.origin !== url.origin) throw new Error('auth.json 的 origin 与模型接口不一致');
-    return new OpenAICompatibleModel({ baseUrl: url.href, model: model.trim(), apiKey: entry.key.trim() });
+    return new OpenAICompatibleModel({ ...options, baseUrl: url.href, model: model.trim(), apiKey: entry.key.trim() });
 }
 
 export function describeModel(provider: Provider) {

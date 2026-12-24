@@ -1,3 +1,4 @@
+import { defaults } from './settings.ts';
 import { errorMessage, nowIso, EventType, RunStatus } from './types.ts';
 import { newId } from './ids.ts';
 import { agentLoop } from './loop.ts';
@@ -29,7 +30,9 @@ export class HarnessRuntime {
     readonly maxToolCalls: number;
     readonly approvalTtlMs: number;
 
-    constructor({ store, model, registry, policy = new PolicyEngine(), maxSteps = 8, maxToolCalls = 12, approvalTtlMs = 10 * 60_000 }: RuntimeOptions) {
+    constructor({ store, model, registry, policy = new PolicyEngine(),
+        maxSteps = defaults.agent.maxSteps, maxToolCalls = defaults.agent.maxToolCalls,
+        approvalTtlMs = defaults.agent.approvalTtlMs }: RuntimeOptions) {
         this.store = store;
         this.model = model;
         this.registry = registry;
@@ -65,8 +68,9 @@ export class HarnessRuntime {
         return this.drive(run, []);
     }
 
-    private async drive(run: RunRow, remaining: ToolCall[]): Promise<RunResult> {
-        const { store, model, registry, maxSteps, maxToolCalls } = this;
+    private async drive(run: RunRow, remaining: ToolCall[], limits = this.limits()): Promise<RunResult> {
+        const { store, model, registry } = this;
+        const { maxSteps, maxToolCalls } = limits;
         const runId = run.id;
         const sessionId = run.session_id;
         const ref = { runId, sessionId };
@@ -86,14 +90,14 @@ export class HarnessRuntime {
                 store.addMessage({ ...ref, role: 'assistant', content: '', ...callMessage(calls) });
             },
             skip: (calls, reason) => skipCalls(store, ref, calls, reason),
-            dispatch: (calls, position) => dispatchBatch(this, ref, calls, position),
+            dispatch: (calls, position) => dispatchBatch({ store, registry, policy: this.policy, maxToolCalls }, ref, calls, position),
         }, remaining);
 
         switch (outcome.kind) {
             case 'failed':
                 return this.fail(runId, outcome.error);
             case 'approval':
-                return this.requestApproval(runId, outcome.tool, outcome.call.args, outcome.step, outcome.call.callId);
+                return this.requestApproval(runId, outcome.tool, outcome.call.args, outcome.step, outcome.call.callId, limits);
             case 'incomplete':
             case 'final':
                 return this.finish(run, outcome.step, outcome.content, outcome.kind === 'incomplete' ? outcome.reason : undefined);
@@ -106,6 +110,13 @@ export class HarnessRuntime {
         this.store.updateRun(run.id, { status, error: reason ?? null });
         this.store.addEvent(run.id, EventType.RUN_FINISHED, { status, step, reason });
         return { ...this.result(this.requireRun(run.id)), answer };
+    }
+
+    private limits(saved?: Pick<RuntimeOptions, 'maxSteps' | 'maxToolCalls'>) {
+        return {
+            maxSteps: Math.min(this.maxSteps, saved?.maxSteps ?? this.maxSteps),
+            maxToolCalls: Math.min(this.maxToolCalls, saved?.maxToolCalls ?? this.maxToolCalls),
+        };
     }
 
     async approve(runId: string, decision: string): Promise<RunResult> {
@@ -122,7 +133,8 @@ export class HarnessRuntime {
         }
 
         // v0.2.0 could leave an approval on the final step. Approval cannot extend a budget.
-        if (run.step >= this.maxSteps || run.tool_calls > this.maxToolCalls) {
+        const limits = this.limits(run.pendingTool?.limits);
+        if (run.step >= limits.maxSteps || run.tool_calls > limits.maxToolCalls) {
             const reason = '审批恢复时已达到最大步骤或超过工具调用预算';
             skipCalls(this.store, ref, [outcome.call, ...remaining], reason);
             return this.finish(run, run.step, undefined, reason);
@@ -134,11 +146,12 @@ export class HarnessRuntime {
             skipCalls(this.store, ref, remaining, problem.message);
             return this.fail(runId, problem.message);
         }
-        return this.drive(this.requireRun(runId), remaining);
+        return this.drive(this.requireRun(runId), remaining, limits);
     }
 
-    async requestApproval(runId: string, tool: Tool, args: ToolArgs, step: number, callId: string): Promise<RunResult> {
-        const pending = { toolName: tool.id, args, step, callId, workspace: this.registry.workspace };
+    async requestApproval(runId: string, tool: Tool, args: ToolArgs, step: number, callId: string,
+        limits = this.limits()): Promise<RunResult> {
+        const pending = { toolName: tool.id, args, step, callId, limits, workspace: this.registry.workspace };
         const approval = openApproval(this.store, runId, pending, callId, this.approvalTtlMs);
         return { ...this.result(this.requireRun(runId)), ...approval };
     }

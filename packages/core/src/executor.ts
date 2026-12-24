@@ -61,6 +61,7 @@ async function dispatchOne(
     try {
         if (call.invalidArguments !== undefined) throw new Error('模型工具参数必须是合法的 JSON 对象');
         validateArgs(tool.schema, args);
+        tool.validate?.(args);
     } catch (error) {
         return { code: 'INVALID_ARGUMENTS', message: errorMessage(error), recoverable: true };
     }

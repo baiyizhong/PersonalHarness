@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { defaults, type Settings } from './settings.ts';
 import { spawn } from 'node:child_process';
 
 import type { Registry, Tool, ToolArgs, ToolSchema, ToolSpec } from './types.ts';
@@ -47,7 +48,10 @@ export class ToolRegistry implements Registry {
     readonly workspace: string;
     private readonly tools = new Map<string, Tool>();
 
-    constructor(workspace: string) {
+    private readonly limits: Settings['tools'];
+
+    constructor(workspace: string, limits = defaults.tools) {
+        this.limits = limits;
         mkdirSync(path.resolve(workspace), { recursive: true });
         this.workspace = realpathSync(path.resolve(workspace));
         this.registerBuiltins();
@@ -69,6 +73,10 @@ export class ToolRegistry implements Registry {
     }
 
     registerBuiltins() {
+        const { maxBytes } = this.limits.file;
+        const checkSize = (bytes: number) => {
+            if (bytes > maxBytes) throw new Error('文件超过 ' + maxBytes + ' 字节限制');
+        };
         this.register({
             id: 'workspace.list',
             description: '列出工作区一级文件和目录',
@@ -92,7 +100,7 @@ export class ToolRegistry implements Registry {
                 const file = this.safePath(requestedPath);
                 const stat = statSync(file);
                 if (!stat.isFile()) throw new Error('目标不是文件');
-                if (stat.size > 64 * 1024) throw new Error('文件超过 64 KiB 限制');
+                checkSize(stat.size);
                 return readFileSync(file, 'utf8');
             },
         });
@@ -105,13 +113,15 @@ export class ToolRegistry implements Registry {
                 type: 'object', required: ['path', 'content'],
                 properties: {
                     path: { type: 'string', maxLength: 300 },
-                    content: { type: 'string', maxLength: 64 * 1024 },
+                    content: { type: 'string', maxLength: maxBytes },
                 },
             },
+            validate: ({ content }) => checkSize(Buffer.byteLength(text(content))),
             execute: async ({ path: requestedPath, content }) => {
+                const body = text(content);
+                checkSize(Buffer.byteLength(body)); // The limit may have changed during approval.
                 const file = this.safePath(requestedPath);
                 mkdirSync(path.dirname(file), { recursive: true });
-                const body = text(content);
                 writeFileSync(file, body, 'utf8');
                 return `已写入 ${path.relative(this.workspace, file)}，${Buffer.byteLength(body, 'utf8')} 字节`;
             },
@@ -185,16 +195,31 @@ export class ToolRegistry implements Registry {
         if (!program) throw new Error('命令不能为空');
         return new Promise<string>((resolve, reject) => {
             const child = spawn(program, args, { cwd: this.workspace, shell: false });
-            let stdout = '';
-            let stderr = '';
-            const timer = setTimeout(() => child.kill('SIGTERM'), 10_000);
-            child.stdout.on('data', (chunk) => { stdout += chunk; });
-            child.stderr.on('data', (chunk) => { stderr += chunk; });
+            const { timeoutMs, maxOutputBytes } = this.limits.command;
+            const stdout: Buffer[] = [];
+            const stderr: Buffer[] = [];
+            let bytes = 0;
+            let failure: Error | undefined;
+            function stop(reason: string) {
+                if (failure) return;
+                failure = new Error(reason);
+                child.kill('SIGKILL');
+            }
+            const timer = setTimeout(() => stop('命令执行超时'), timeoutMs);
+            function collect(target: Buffer[], chunk: Buffer) {
+                if (failure) return;
+                bytes += chunk.length;
+                if (bytes > maxOutputBytes) stop('命令输出超过 ' + maxOutputBytes + ' 字节限制');
+                else target.push(chunk);
+            }
+            child.stdout.on('data', chunk => collect(stdout, chunk));
+            child.stderr.on('data', chunk => collect(stderr, chunk));
             child.on('error', (error) => { clearTimeout(timer); reject(error); });
             child.on('close', (code) => {
                 clearTimeout(timer);
-                if (code !== 0) reject(new Error(stderr.trim() || `命令退出码 ${code}`));
-                else resolve(stdout.trim() || '(无输出)');
+                if (failure) reject(failure);
+                else if (code !== 0) reject(new Error(Buffer.concat(stderr).toString().trim() || `命令退出码 ${code}`));
+                else resolve(Buffer.concat(stdout).toString().trim() || '(无输出)');
             });
         });
     }

@@ -1,14 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { defaults, type Settings } from './settings.ts';
 import { newId } from './ids.ts';
 import { callsOf } from './messages.ts';
 import type { Decision, Message, Provider, ResponseInfo, ToolCall, ToolSpec } from './types.ts';
 
-export interface ModelOptions {
+export interface ModelOptions extends Partial<Settings['model']> {
     baseUrl: string;
     model: string;
     apiKey: string;
-    timeoutMs?: number;
 }
+
+const retryPolicy = { firstDelayMs: 10_000, subsequentDelayMs: 25_000, maxDelayMs: 60_000 };
 
 type WireCall = { id?: string; function: { name: string; arguments: string } };
 
@@ -33,8 +35,13 @@ export class OpenAICompatibleModel implements Provider {
     readonly model: string;
     readonly #apiKey: string;
     private readonly timeoutMs: number;
+    private readonly temperature: number;
+    private readonly maxRetries: number;
 
-    constructor({ baseUrl, apiKey, model, timeoutMs = 120_000 }: ModelOptions) {
+    constructor({ baseUrl, apiKey, model, timeoutMs = defaults.model.timeoutMs,
+        temperature = defaults.model.temperature, maxRetries = defaults.model.maxRetries }: ModelOptions) {
+        this.temperature = temperature;
+        this.maxRetries = maxRetries;
         if (!apiKey.trim()) throw new Error('缺少模型 API 密钥');
         this.baseUrl = baseUrl.replace(/\/+$/, '');
         this.#apiKey = apiKey.trim();
@@ -76,7 +83,7 @@ export class OpenAICompatibleModel implements Provider {
                 type: 'function',
                 function: { name: tool.id, description: tool.description, parameters: tool.schema },
             })),
-            temperature: 0.2,
+            temperature: this.temperature,
         };
         const signal = AbortSignal.timeout(this.timeoutMs);
         const request = () => fetch(this.baseUrl + '/chat/completions', {
@@ -87,12 +94,13 @@ export class OpenAICompatibleModel implements Provider {
         let response = await request();
         let rateLimitRetries = 0;
         // Retry only an explicit rejection, within the same decision and timeout.
-        while (response.status === 429 && rateLimitRetries < 2) {
+        while (response.status === 429 && rateLimitRetries < this.maxRetries) {
             const retryAfter = response.headers.get('retry-after');
             const delay = retryAfter === null ? NaN : /^\d+$/.test(retryAfter)
                 ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
-            const wait = Number.isFinite(delay) ? Math.max(0, delay) : (rateLimitRetries ? 25_000 : 10_000);
-            if (wait > 60_000) break;
+            const wait = Number.isFinite(delay) ? Math.max(0, delay) :
+                (rateLimitRetries ? retryPolicy.subsequentDelayMs : retryPolicy.firstDelayMs);
+            if (wait > retryPolicy.maxDelayMs) break;
             await response.body?.cancel();
             await sleep(wait, undefined, { signal });
             rateLimitRetries++;
@@ -132,7 +140,7 @@ export class OpenAICompatibleModel implements Provider {
     }
 }
 
-export function createModel(env: NodeJS.ProcessEnv = process.env): Provider {
+export function createModel(env: NodeJS.ProcessEnv = process.env, options = defaults.model): Provider {
     const llmKey = env.LLM_API_KEY?.trim();
     const apiKey = llmKey || env.OPENAI_API_KEY?.trim();
     if (!apiKey) throw new Error('请设置有效的 LLM_API_KEY 或 OPENAI_API_KEY');
@@ -142,7 +150,7 @@ export function createModel(env: NodeJS.ProcessEnv = process.env): Provider {
         throw new Error('使用 OPENAI_API_KEY 时请显式配置 OPENAI_BASE_URL 或 LLM_BASE_URL');
     }
     return new OpenAICompatibleModel({
-        apiKey,
+        ...options, apiKey,
         baseUrl: baseUrl || 'https://api.deepseek.com/v1',
         model: env.LLM_MODEL || env.OPENAI_MODEL || 'deepseek-chat',
     });
