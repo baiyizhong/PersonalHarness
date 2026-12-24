@@ -54,7 +54,7 @@ HARNESS_AGENT_MAX_STEPS=5 ./ph --set agent.maxSteps=3 --set model.temperature=0 
 
 ## 代码与验证
 
-[settings.ts](../packages/core/src/settings.ts) 负责默认值、逐字段合并和校验。[config.ts](../packages/core/src/config.ts) 负责读取用户文件，按需创建 Provider。[createHarness](../packages/core/src/index.ts) 将参数传给运行时和工具。显式注入自定义 Provider 时默认不加载个人配置，调用方可以额外传入 `config: loadConfig()`。
+[settings.ts](../packages/core/src/config/settings.ts) 负责默认值、逐字段合并和校验。[loader.ts](../packages/core/src/config/loader.ts) 负责读取用户文件，按需创建 Provider。[createHarness](../packages/core/src/index.ts) 将参数传给运行时和工具。显式注入自定义 Provider 时默认不加载个人配置，调用方可以额外传入 `config: loadConfig()`。
 
 ```bash
 node --test --test-name-pattern='^config ' test/settings.test.ts test/cli.test.ts

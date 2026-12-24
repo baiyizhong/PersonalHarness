@@ -1,14 +1,14 @@
-import { defaults } from './settings.ts';
-import { errorMessage, nowIso, EventType, RunStatus } from './types.ts';
-import { newId } from './ids.ts';
+import { defaults } from '../config/settings.ts';
+import { errorMessage, nowIso, EventType, RunStatus } from '../types.ts';
+import { newId } from '../ids.ts';
 import { agentLoop } from './loop.ts';
 import { dispatchBatch, executeTool, recordError, skipCalls } from './executor.ts';
 import { callMessage, pairedHistory, pendingCalls } from './messages.ts';
-import { openApproval, resolveApproval } from './approval.ts';
-import { PolicyEngine } from './policy.ts';
+import { openApproval, resolveApproval } from '../policy/approval.ts';
+import { PolicyEngine } from '../policy/engine.ts';
 
-import type { Policy, Provider, Registry, RunResult, Tool, ToolArgs, ToolCall } from './types.ts';
-import type { RunRow, Store } from './store.ts';
+import type { Policy, Provider, Registry, RunResult, Tool, ToolArgs, ToolCall } from '../types.ts';
+import type { RunRow, Store } from '../store.ts';
 
 export interface RuntimeOptions {
     store: Pick<Store, 'getRun' | 'createRun' | 'updateRun' | 'addMessage' | 'getMessages'

@@ -1,8 +1,8 @@
-import { errorMessage, EventType } from './types.ts';
-import { ToolAccessError, validateArgs } from './tools.ts';
+import { errorMessage, EventType } from '../types.ts';
+import { ToolAccessError, validateArgs } from '../tools/validation.ts';
 import type { BatchResult, Position } from './loop.ts';
-import type { Store } from './store.ts';
-import type { Policy, Registry, Tool, ToolCall, ToolContext } from './types.ts';
+import type { Store } from '../store.ts';
+import type { Policy, Registry, Tool, ToolCall, ToolContext } from '../types.ts';
 
 type Sink = Pick<Store, 'addMessage' | 'addEvent'>;
 interface DispatchOptions {

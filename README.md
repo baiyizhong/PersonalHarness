@@ -184,7 +184,9 @@ export HARNESS_DB="$HOME/.personalharness/example.db"
 
 ## 开发与验证
 
-[Agent Loop](packages/core/src/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
+[源码目录与修改入口](docs/architecture.md#源码导航) · [配置管理](docs/config-v0.2.2.md) · [Agent Loop 实验](docs/agent-loop-v0.2.1.md)
+
+[Agent Loop](packages/core/src/agent/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/agent/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/policy/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
 
 **v0.2.2** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。交互式 CLI、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
 

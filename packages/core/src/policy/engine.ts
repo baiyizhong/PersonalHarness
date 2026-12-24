@@ -1,4 +1,4 @@
-import type { Policy, PolicyDecision, ToolArgs, ToolSpec } from './types.ts';
+import type { Policy, PolicyDecision, ToolArgs, ToolSpec } from '../types.ts';
 
 export class PolicyEngine implements Policy {
     evaluate(tool: ToolSpec, _args: ToolArgs): PolicyDecision {

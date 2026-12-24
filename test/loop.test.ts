@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test';
 import {
     createHarness, HarnessRuntime, type Decision, type Policy, type Provider, type Tool,
 } from '@personal-harness/core';
-import { agentLoop } from '../packages/core/src/loop.ts';
+import { agentLoop } from '../packages/core/src/agent/loop.ts';
 
 test('the loop resumes at the next step and stops at approval without executing it', async () => {
     const trace: string[] = [];

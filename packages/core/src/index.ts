@@ -1,18 +1,19 @@
-import { defaults } from './settings.ts';
-export type { Settings, Overrides } from './settings.ts';
-import { loadConfig } from './config.ts';
-export * from './config.ts';
-import { HarnessRuntime, type RuntimeOptions } from './runtime.ts';
+import { defaults } from './config/settings.ts';
+import { loadConfig } from './config/loader.ts';
+import { HarnessRuntime, type RuntimeOptions } from './agent/runtime.ts';
 import { Store } from './store.ts';
-import { ToolRegistry } from './tools.ts';
+import { ToolRegistry } from './tools/registry.ts';
 import type { Provider } from './types.ts';
 
+export type { Settings, Overrides } from './config/settings.ts';
+export * from './config/loader.ts';
 export * from './types.ts';
-export * from './model.ts';
-export * from './policy.ts';
-export * from './runtime.ts';
+export * from './models/openai.ts';
+export * from './policy/engine.ts';
+export * from './agent/runtime.ts';
 export * from './store.ts';
-export * from './tools.ts';
+export * from './tools/registry.ts';
+export { ToolAccessError, argsHash, stableJson, validateArgs } from './tools/validation.ts';
 
 export interface HarnessOptions extends Pick<RuntimeOptions, 'policy' | 'maxSteps' | 'maxToolCalls' | 'approvalTtlMs'> {
     dbFile: string;

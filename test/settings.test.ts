@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ToolRegistry } from '@personal-harness/core';
-import { resolveSettings } from '../packages/core/src/settings.ts';
+import { resolveSettings } from '../packages/core/src/config/settings.ts';
 
 test('config numeric boundaries, invalid sections and isolated defaults', () => {
     for (const [key, value] of [

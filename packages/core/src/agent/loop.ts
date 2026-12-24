@@ -1,4 +1,4 @@
-import type { Decision, Message, Provider, Registry, Tool, ToolCall } from './types.ts';
+import type { Decision, Message, Provider, Registry, Tool, ToolCall } from '../types.ts';
 
 export type Position = { step: number; toolCalls: number };
 type Failure = { kind: 'failed'; error: unknown };

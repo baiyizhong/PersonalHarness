@@ -1,9 +1,9 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { createModel, OpenAICompatibleModel } from './model.ts';
-import { resolveSettings, type Settings, type Overrides } from './settings.ts';
-import type { Provider } from './types.ts';
+import { OpenAICompatibleModel } from '../models/openai.ts';
+import { defaults, resolveSettings, type Settings, type Overrides } from './settings.ts';
+import type { Provider } from '../types.ts';
 
 function object(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -83,4 +83,20 @@ export function describeModel(provider: Provider) {
         return { modelMode: 'real', model: provider.model, origin: new URL(provider.baseUrl).origin };
     }
     return { modelMode: 'custom' };
+}
+
+export function createModel(env: NodeJS.ProcessEnv = process.env, options = defaults.model): Provider {
+    const llmKey = env.LLM_API_KEY?.trim();
+    const apiKey = llmKey || env.OPENAI_API_KEY?.trim();
+    if (!apiKey) throw new Error('请设置有效的 LLM_API_KEY 或 OPENAI_API_KEY');
+    const baseUrl = env.LLM_BASE_URL || env.OPENAI_BASE_URL;
+    // A key inherited from another OpenAI client must not silently go to DeepSeek.
+    if (!llmKey && !baseUrl) {
+        throw new Error('使用 OPENAI_API_KEY 时请显式配置 OPENAI_BASE_URL 或 LLM_BASE_URL');
+    }
+    return new OpenAICompatibleModel({
+        ...options, apiKey,
+        baseUrl: baseUrl || 'https://api.deepseek.com/v1',
+        model: env.LLM_MODEL || env.OPENAI_MODEL || 'deepseek-chat',
+    });
 }
