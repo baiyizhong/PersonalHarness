@@ -3,6 +3,7 @@ export const RunStatus = Object.freeze({
     WAITING_APPROVAL: 'waiting_approval',
     SUCCEEDED: 'succeeded',
     FAILED: 'failed',
+    INCOMPLETE: 'incomplete',
     CANCELLED: 'cancelled',
 });
 
@@ -75,7 +76,16 @@ export interface Session {
     pending: 0 | 1;
 }
 
+export interface ToolCall {
+    callId: string;
+    toolName: string;
+    args: ToolArgs;
+    // Preserve malformed JSON for the assistant transcript, but never dispatch it.
+    invalidArguments?: string;
+}
+
 export interface Message {
+    toolCalls?: ToolCall[];
     role: 'user' | 'assistant' | 'tool';
     content: string;
     toolCallId: string | null;
@@ -96,10 +106,11 @@ export interface ResponseInfo {
 
 export type Decision = ResponseInfo & (
     | { kind: 'final'; content: string }
-    | { kind: 'tool_call'; callId: string; toolName: string; args: ToolArgs });
+    | ({ kind: 'tool_call' } & ToolCall)
+    | { kind: 'tool_calls'; calls: ToolCall[] });
 
 export interface Provider {
-    decide(messages: readonly Message[], tools: readonly ToolSpec[]): Promise<Decision>;
+    decide(messages: readonly Message[], tools: readonly ToolSpec[], finishReason?: string): Promise<Decision>;
 }
 
 export interface RunResult {
@@ -120,12 +131,12 @@ export interface EventPayloads {
     RUN_STARTED: { sessionId: string; input: string };
     MODEL_REQUESTED: { step: number };
     MODEL_RESPONDED: ResponseInfo & { step: number; kind: Decision['kind'] };
-    TOOL_REQUESTED: { step: number; toolName: string; args: ToolArgs; risk: Risk };
+    TOOL_REQUESTED: { callId?: string; step: number; toolName: string; args: ToolArgs; risk: Risk };
     POLICY_EVALUATED: PolicyDecision & { step: number; toolName: string };
     APPROVAL_REQUESTED: { approvalId: string; toolName: string; args: ToolArgs; expiresAt: string };
     APPROVAL_RESOLVED: { approvalId: string; decision: Resolution };
-    TOOL_FINISHED: { toolName: string } & ({ ok: true; result: string } | { ok: false; error: string });
-    RUN_FINISHED: { status: RunStatus; step: number };
+    TOOL_FINISHED: { toolName: string; callId?: string | null; code?: string; recoverable?: boolean } & ({ ok: true; result: string } | { ok: false; error: string });
+    RUN_FINISHED: { status: RunStatus; step: number; reason?: string };
     RUN_FAILED: { error: string };
 }
 

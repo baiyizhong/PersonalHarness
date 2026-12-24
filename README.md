@@ -13,6 +13,8 @@
   <a href="#数据与模型">模型配置</a>
 </p>
 
+> **v0.2.1 教程** · [读错文件后，Agent 怎样继续？](docs/agent-loop-v0.2.1.md) 跟着四组离线实验学习错误反馈、消息配对、预算收尾和多工具审批。
+
 ## 快速开始
 
 准备好 **Node.js 24+** 和 **pnpm**，克隆仓库后即可安装运行，无需编译。想在自己的仓库里继续开发，可以先 [Fork 到自己的账号](https://github.com/baiyizhong/PersonalHarness/fork)，再将下面的 `baiyizhong` 换成你的 GitHub 用户名。
@@ -52,14 +54,14 @@ pnpm install --frozen-lockfile
 ./ph pending notes
 ```
 
-如果状态是 `waiting_approval`，文件还没有写入。核对路径和内容，把下面的 `run_...` 换成实际的 `runId`。在 **10 分钟内**选择批准或拒绝。
+如果状态是 `waiting_approval`，当前待审批的写入尚未执行。核对路径和内容，把下面的 `run_...` 换成实际的 `runId`。在 **10 分钟内**选择批准或拒绝。
 
 | 你的选择 | 命令 | 结果 |
 | --- | --- | --- |
 | 批准 | `./ph approve run_... approve` | 执行这次写入，继续原任务 |
 | 拒绝 | `./ph approve run_... deny` | 取消任务，跳过这次写入 |
 
-批准后，模型可能继续请求工具。每次批准只对当前这笔操作有效。用 `./ph events run_...` 查看模型决策、工具调用和审批结果。
+同一批可能包含多笔写入。每次批准只允许当前这一笔，返回 `waiting_approval` 时请重新查看 `pending`，不要自动重复批准。拒绝会跳过本批剩余操作，已完成的写入不会撤销。用 `./ph events run_...` 查看模型决策、工具调用和审批结果。
 
 > [!WARNING]
 > 写入可能覆盖已有文件。审批期间如果文件被其他程序修改，当前版本不会检测变更。请在批准前确认文件内容。
@@ -82,7 +84,7 @@ pnpm install --frozen-lockfile
 
 `./ph`、`pnpm exec ph`、`pnpm ph` 和 `pnpm start` 都使用[同一个 CLI 入口](packages/cli/bin/ph.js)。无参数时显示帮助，`./ph --version` 显示当前版本。在其他目录可以使用绝对路径，或在 PATH 中为 `ph` 建立符号链接。
 
-`run` 和 `approve` 返回 JSON。脚本应检查 `status`、`error` 和 `runId`。任务可能返回 `succeeded`、`waiting_approval`、`failed` 或 `cancelled`。无效命令、缺少参数或配置错误会返回非零退出码。
+`run` 和 `approve` 返回 JSON。脚本应检查 `status`、`error` 和 `runId`。任务可能返回 `succeeded`、`waiting_approval`、`incomplete`、`failed` 或 `cancelled`。预算触发收尾时返回 `incomplete`，请查看 `error` 中的原因和 `answer` 中可用的总结。无效命令、缺少参数或配置错误会返回非零退出码。
 
 `MODEL_RESPONDED` 事件记录模型名称、重试次数及服务返回的 Token 用量。仅 HTTP 429 会触发重试，最多两次，优先采用 `Retry-After` 并遵守单轮超时。重试只针对当前模型请求，已执行的工具不会因此重放。
 
@@ -179,16 +181,17 @@ export HARNESS_DB="$HOME/.personalharness/example.db"
 
 ## 开发与验证
 
-[Agent Loop](packages/core/src/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/approval.ts) 保存进度。批准后，原任务从工具执行处继续。
+[Agent Loop](packages/core/src/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
 
-**v0.2** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。交互式 CLI、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
+**v0.2.1** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。交互式 CLI、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
 
 | 命令 | 验证范围 |
 | --- | --- |
+| `pnpm lesson` | 离线观察读错文件、审批续跑和预算收尾的事件顺序 |
 | `pnpm typecheck` | 严格 TypeScript 类型检查 |
 | `pnpm test` | 冒烟测试、CLI 和 Core 回归 |
 | `pnpm check` | 类型检查与全部离线测试，使用临时 SQLite 和本地 HTTP 服务 |
-| `pnpm run test:live` | **产生真实 API 用量**，验证对话、跨进程续接、工具调用及写入审批 |
+| `pnpm run test:live` | **产生真实 API 用量**，验证对话、跨进程续接、读错文件后的纠正、写入审批和拒绝后续聊 |
 
 真实模型测试会发送随机会话标识和临时文件内容，结束后清理测试数据库和工作区。
 

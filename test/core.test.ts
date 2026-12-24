@@ -56,7 +56,7 @@ test('custom provider and tool honor tool and step budgets', async t => {
     registry.register(tool);
     const model: Provider = {
         async decide(messages, tools): Promise<Decision> {
-            assert.ok(tools.some(t => t.id === 'count'));
+            if (tools.length) assert.ok(tools.some(t => t.id === 'count'));
             return { kind: 'tool_call', callId: String(messages.length), toolName: 'count', args: {} };
         },
     };
@@ -64,12 +64,12 @@ test('custom provider and tool honor tool and step budgets', async t => {
     t.after(() => store.close());
     const limited = new HarnessRuntime({ store, registry, model, maxToolCalls: 1 });
     const run = await limited.run('a', 'start');
-    assert.equal(run.status, 'failed');
+    assert.equal(run.status, 'incomplete');
     assert.match(run.error ?? '', /工具调用预算/);
     assert.equal(executions, 1);
     const single = new HarnessRuntime({ store, registry, model, maxSteps: 1 });
     assert.match((await single.run('b', 'start')).error ?? '', /最大步骤/);
-    assert.equal(executions, 2);
+    assert.equal(executions, 1);
 });
 
 test('expired or altered approvals cannot execute', async t => {
