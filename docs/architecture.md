@@ -3,12 +3,12 @@
 ## 调用关系
 
 ```text
-ph → packages/cli → createHarness → HarnessRuntime
-                                   ├─ agentLoop → Provider
-                                   ├─ dispatchBatch → Registry + Policy
-                                   ├─ openApproval / resolveApproval
-                                   ├─ executeTool → Tool
-                                   └─ Store → SQLite
+ph → CLI → createHarness → HarnessRuntime
+                           ├─ run / approve → drive → agentLoop
+                           │                          ├─ Provider.decide
+                           │                          └─ dispatchBatch → Policy / Tool.execute
+                           ├─ openApproval / resolveApproval
+                           └─ runJournal → Store → SQLite
 ```
 
 - [CLI](../packages/cli/src/main.ts) 解析参数、读取环境、输出 JSON 并关闭连接。
@@ -28,7 +28,8 @@ packages/
     │   ├── runtime.ts
     │   ├── loop.ts
     │   ├── executor.ts
-    │   └── messages.ts
+    │   ├── messages.ts
+    │   └── journal.ts
     ├── config/                   参数合并与服务选择
     │   ├── settings.ts
     │   └── loader.ts
@@ -97,6 +98,19 @@ try {
 2. 单次工具请求和批量请求都转换为有序列表。确认调用 ID 在本批内唯一后，`recordCalls` 保存一条助手消息。
 3. [执行器](../packages/core/src/agent/executor.ts) 按顺序检查工具预算、参数和权限。普通只读失败及参数错误会作为工具反馈返回。访问限制、策略拒绝及写入失败会终止当前运行，并为未执行的调用记录 `SKIPPED`。
 4. 正常回答进入 `succeeded`。达到最后一次模型决策或耗尽工具预算时，只请求文字总结。即使模型仍请求工具，本轮也不会调度。预算收尾标记为 `incomplete`，原因保存在 `error` 和 `RUN_FINISHED.reason`。
+
+### Agent 内部的职责边界
+
+| 模块 | 做出的决定 | 交给其他模块的工作 |
+| --- | --- | --- |
+| [Runtime](../packages/core/src/agent/runtime.ts) | 创建、暂停、恢复和结束任务，合并审批前后的预算上限 | 调用 Loop 推进任务，调用审批模块核验授权 |
+| [Loop](../packages/core/src/agent/loop.ts) | 先恢复工具批次还是请求模型，何时只允许总结 | 通过 dispatch 交给执行器，借助回调读写决策记录 |
+| [Executor](../packages/core/src/agent/executor.ts) | 逐项检查余量、参数和权限，执行工具，判断错误能否恢复 | 通过 Journal 记录调用计数、策略判断和结果 |
+| [Journal](../packages/core/src/agent/journal.ts) | 把模型步骤、工具结果和跳过原因转换成消息和事件 | 交给 Store 保存，运行和审批状态由各自模块维护 |
+
+以同一批两次写入为例。第一次暂停时，A 已占一个名额，B 尚未计数。批准 A 后，Runtime 将已核验的 A 与剩余队列 [B] 分开交给 Loop。Loop 在请求模型前检查恢复预算。若工具上限恰好为 1，A 仍可执行，B 会被跳过。若还有名额，B 重新走权限判断，需要第二次审批。
+
+[执行器测试](../test/executor.test.ts) 可以脱离数据库检查这段顺序。执行工具时抛出的错误可以转为工具结果。保存结果时抛出的错误会向调用方传播并中止批次，因为工具可能已经产生实际写入，此时自动重试有重复写入的风险。
 
 ## 审批与续跑
 
