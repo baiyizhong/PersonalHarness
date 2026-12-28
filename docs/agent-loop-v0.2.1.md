@@ -27,7 +27,7 @@ pnpm lesson
 
 ## 01　把可纠正的错误交回模型
 
-旧循环遇到文件不存在就终止，模型没机会看到错误。[执行器](../packages/core/src/executor.ts) 现在把错误写为一条 `role=tool` 消息。以 a 为例，简化后的内容如下。
+旧循环遇到文件不存在就终止，模型没机会看到错误。[执行器](../packages/core/src/agent/executor.ts) 通过[运行记录模块](../packages/core/src/agent/journal.ts)把错误写为一条 `role=tool` 消息。以 a 为例，简化后的内容如下。
 
 ```json
 {"isError":true,"code":"TOOL_ERROR","message":"文件不存在","recoverable":true}
@@ -55,7 +55,7 @@ user        下一条输入
 
 </details>
 
-在 [messages.ts](../packages/core/src/messages.ts) 对照两个函数。恢复审批时，`pendingCalls` 根据真实结果判断哪些调用没做。构造新请求时，`pairedHistory` 给旧版缺失的结果标记 `UNKNOWN_RESULT`，仅影响发往模型的消息。缺失记录无法证明写入成功，也不能作为重新执行的依据。
+在 [messages.ts](../packages/core/src/agent/messages.ts) 对照两个函数。恢复审批时，`pendingCalls` 根据真实结果判断哪些调用没做。构造新请求时，`pairedHistory` 给旧版缺失的结果标记 `UNKNOWN_RESULT`，仅影响发往模型的消息。缺失记录无法证明写入成功，也不能作为重新执行的依据。
 
 ## 03　为什么读到了 42，状态仍是 incomplete？
 
@@ -63,7 +63,7 @@ user        下一条输入
 
 默认最多 8 次模型决策，其中前 7 次可以请求工具。累计工具请求达到 12 次也会提前进入收尾。无效参数、等待审批的调用都占名额，恢复该调用不重复计数，被跳过的调用不计数。
 
-沿着 [loop.ts](../packages/core/src/loop.ts) 找两处保护。首先，收尾请求传入空工具列表，[HTTP 适配器](../packages/core/src/model.ts) 省略工具定义。其次，如果模型仍要求写文件，循环会记录跳过结果，既不创建审批，也不执行写入。旧版留在最后一步的审批在[恢复入口](../packages/core/src/runtime.ts)也会被拦下。
+沿着 [loop.ts](../packages/core/src/agent/loop.ts) 找两处保护。首先，收尾请求传入空工具列表，[请求编码器](../packages/core/src/models/openai-codec.ts) 省略工具定义。其次，如果模型仍要求写文件，循环会记录跳过结果，既不创建审批，也不执行写入。旧版留在最后一步的审批在[循环恢复入口](../packages/core/src/agent/loop.ts)也会被拦下。
 
 **动手推演**　把步数上限想成 1，模型第一步就要求写入。你预期会生成几个待审批项？运行下面的第 03 组测试，找出检查待审批项和文件是否存在的两条断言。
 
@@ -79,7 +79,7 @@ user        下一条输入
 | 第二次审批 | 写 A、读 A | 写 B、读 B |
 | 第二次批准后 | 四个结果齐全 | 无，可以询问模型 |
 
-[恢复逻辑](../packages/core/src/messages.ts) 先逐个比对调用 ID，再用 `calls.slice(results.length)` 取出剩下的调用。顺序异常就停止，避免再次写 A。这里依赖串行执行。如果以后引入并行工具，完成顺序可能改变，不能再单靠结果数量定位。
+[恢复逻辑](../packages/core/src/agent/messages.ts) 先逐个比对调用 ID，再用 `calls.slice(results.length)` 取出剩下的调用。顺序异常就停止，避免再次写 A。这里依赖串行执行。如果以后引入并行工具，完成顺序可能改变，不能再单靠结果数量定位。
 
 ## 分组验证
 

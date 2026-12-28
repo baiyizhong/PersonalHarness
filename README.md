@@ -13,6 +13,8 @@
   <a href="#数据与模型">模型配置</a>
 </p>
 
+> **v0.2.2 配置管理** · [运行参数与优先级](docs/config-v0.2.2.md) · 用 `./ph config` 查看当前值，试试 `./ph --set agent.maxSteps=4 config`。
+
 > **v0.2.1 教程** · [读错文件后，Agent 怎样继续？](docs/agent-loop-v0.2.1.md) 跟着四组离线实验学习错误反馈、消息配对、预算收尾和多工具审批。
 
 ## 快速开始
@@ -54,7 +56,7 @@ pnpm install --frozen-lockfile
 ./ph pending notes
 ```
 
-如果状态是 `waiting_approval`，当前待审批的写入尚未执行。核对路径和内容，把下面的 `run_...` 换成实际的 `runId`。在 **10 分钟内**选择批准或拒绝。
+如果状态是 `waiting_approval`，当前待审批的写入尚未执行。核对路径和内容，把下面的 `run_...` 换成实际的 `runId`。默认有效期为 **10 分钟**，请在到期前选择批准或拒绝。
 
 | 你的选择 | 命令 | 结果 |
 | --- | --- | --- |
@@ -73,6 +75,7 @@ pnpm install --frozen-lockfile
 | `./ph run <sessionId> "消息"` | 开始或接续会话 | 是 |
 | `./ph approve <runId> approve\|deny` | 处理一笔审批 | 是 |
 | `./ph model` | 查看模型 ID 和接口来源 | 是 |
+| `./ph config` | 查看生效的运行参数，不显示密钥 | 否 |
 | `./ph tools` | 查看工具参数和审批要求 | 否 |
 | `./ph sessions` | 列出最近会话 | 否 |
 | `./ph history <sessionId>` | 查看会话消息 | 否 |
@@ -86,13 +89,13 @@ pnpm install --frozen-lockfile
 
 `run` 和 `approve` 返回 JSON。脚本应检查 `status`、`error` 和 `runId`。任务可能返回 `succeeded`、`waiting_approval`、`incomplete`、`failed` 或 `cancelled`。预算触发收尾时返回 `incomplete`，请查看 `error` 中的原因和 `answer` 中可用的总结。无效命令、缺少参数或配置错误会返回非零退出码。
 
-`MODEL_RESPONDED` 事件记录模型名称、重试次数及服务返回的 Token 用量。仅 HTTP 429 会触发重试，最多两次，优先采用 `Retry-After` 并遵守单轮超时。重试只针对当前模型请求，已执行的工具不会因此重放。
+`MODEL_RESPONDED` 事件记录模型名称、重试次数及服务返回的 Token 用量。仅 HTTP 429 会触发重试，默认最多两次，优先采用 `Retry-After` 并遵守单轮超时。重试只针对当前模型请求，已执行的工具不会因此重放。
 
 </details>
 
 ## 数据与模型
 
-**选一种配置方式即可。** 显式设置任意一个密钥环境变量时，CLI 只读取环境变量。两个密钥变量都未设置时，CLI 读取用户目录中的配置文件。缺少有效配置会报错。
+**选一种配置方式即可。** 显式设置任意一个密钥环境变量时，CLI 使用环境变量选择模型与凭据，仍会读取文件里的[运行参数](docs/config-v0.2.2.md)。两个密钥变量都未设置时，CLI 读取用户目录中的配置文件。缺少有效配置会报错。
 
 ### 环境变量
 
@@ -181,9 +184,11 @@ export HARNESS_DB="$HOME/.personalharness/example.db"
 
 ## 开发与验证
 
-[Agent Loop](packages/core/src/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
+[源码目录与修改入口](docs/architecture.md#源码导航) · [配置管理](docs/config-v0.2.2.md) · [Agent Loop 实验](docs/agent-loop-v0.2.1.md)
 
-**v0.2.1** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。交互式 CLI、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
+[Agent Loop](packages/core/src/agent/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/agent/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/policy/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
+
+**v0.2.2** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。交互式 CLI、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
 
 | 命令 | 验证范围 |
 | --- | --- |

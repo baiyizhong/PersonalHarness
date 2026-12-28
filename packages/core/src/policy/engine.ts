@@ -1,5 +1,5 @@
-import type { Policy, PolicyDecision, ToolArgs, ToolSpec } from './types.ts';
-
+import type { Policy, PolicyDecision } from './types.ts';
+import type { ToolArgs, ToolSpec } from '../tools/types.ts';
 export class PolicyEngine implements Policy {
     evaluate(tool: ToolSpec, _args: ToolArgs): PolicyDecision {
         if (tool == null) return { decision: 'deny', reason: '工具不存在' };

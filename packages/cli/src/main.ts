@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { createHarness, configuredModel, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
+import { createHarness, loadConfig, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
 import pkg from '../package.json' with { type: 'json' };
 
 // Preserve v0.1 defaults even when ph is invoked from a different directory.
@@ -7,6 +7,8 @@ const root = path.resolve(import.meta.dirname, '../../..');
 const help = `PersonalHarness ${pkg.version}
 
 用法
+  ph config                           查看生效的运行参数，不含凭据
+  ph [--set key=value] run ...        临时覆盖参数，可重复指定
   ph model                            查看当前模型和接口域名
   ph tools                            列出工具及审批要求
   ph run <sessionId> "消息"           在指定会话中运行
@@ -30,15 +32,25 @@ function required(value: string | undefined, name: string): string {
 }
 
 async function execute(args: string[]) {
+    const overrides = new Map<string, string>();
+    while (args[0] === '--set') {
+        const pair = args[1] ?? '';
+        const split = pair.indexOf('=');
+        if (split < 1) throw new Error('请使用 --set agent.maxSteps=4');
+        overrides.set(pair.slice(0, split), pair.slice(split + 1));
+        args = args.slice(2);
+    }
     const [command, id, decision] = args;
-    if (command === 'model') return describeModel(configuredModel());
+    const config = () => loadConfig(process.env, undefined, overrides);
+    if (command === 'config') return config().settings;
+    if (command === 'model') return describeModel(config().provider());
     const dbFile = process.env.HARNESS_DB || path.join(root, 'data', 'harness.db');
     const workspace = process.env.HARNESS_WORKSPACE || path.join(root, 'workspace');
-    if (command === 'tools') return new ToolRegistry(workspace).list();
+    if (command === 'tools') return new ToolRegistry(workspace, config().settings.tools).list();
     if (command === 'run' || command === 'approve') {
         const target = required(id, command === 'run' ? 'sessionId' : 'runId');
         const input = command === 'run' ? required(args.slice(2).join(' '), '消息') : required(decision, 'approve 或 deny');
-        const app = createHarness({ dbFile, workspace });
+        const app = createHarness({ dbFile, workspace, config: config() });
         try {
             return command === 'run' ? await app.runtime.run(target, input) : await app.runtime.approve(target, input);
         } finally {
@@ -46,6 +58,7 @@ async function execute(args: string[]) {
         }
     }
 
+    if (overrides.size) throw new Error('该命令不支持 --set');
     const store = new Store(dbFile);
     try {
         switch (command) {

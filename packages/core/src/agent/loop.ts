@@ -1,8 +1,11 @@
-import type { Decision, Message, Provider, Registry, Tool, ToolCall } from './types.ts';
-
+import type { Message } from './types.ts';
+import type { Decision, Provider } from '../models/provider.ts';
+import type { Registry, Tool, ToolCall } from '../tools/types.ts';
 export type Position = { step: number; toolCalls: number };
 type Failure = { kind: 'failed'; error: unknown };
-type Pause = { kind: 'approval'; step: number; tool: Tool; call: ToolCall };
+export type ApprovedCall = { tool: Tool; call: ToolCall };
+export type Resume = { approved: ApprovedCall; remaining: ToolCall[] };
+type Pause = { kind: 'approval'; step: number } & ApprovedCall;
 export type BatchResult = Failure | Pause | { kind: 'done'; toolCalls: number };
 type LoopResult = Failure | Pause
     | { kind: 'final'; step: number; content: string }
@@ -17,19 +20,26 @@ interface LoopOptions {
     onResponse(step: number, decision: Decision): void;
     recordCalls(calls: ToolCall[]): void;
     skip(calls: ToolCall[], reason: string): void;
-    dispatch(calls: ToolCall[], position: Position): Promise<BatchResult>;
+    dispatch(calls: ToolCall[], position: Position, approved?: ApprovedCall): Promise<BatchResult>;
 }
 
 export async function agentLoop(
-    { step, toolCalls }: Position, options: LoopOptions, remaining: ToolCall[] = [],
+    { step, toolCalls }: Position, options: LoopOptions, resume?: Resume,
 ): Promise<LoopResult> {
-    // Resume the unexecuted suffix before asking the model for another decision.
-    while (true) {
-        if (remaining.length) {
-            const batch = await options.dispatch(remaining, { step, toolCalls });
-            if (batch.kind !== 'done') return batch;
-            toolCalls = batch.toolCalls;
+    // The approved call already occupies a tool slot. Only a stricter limit can invalidate it.
+    if (resume) {
+        const { approved, remaining } = resume;
+        if (step >= options.maxSteps || toolCalls > options.maxToolCalls) {
+            const reason = '审批恢复时已达到最大步骤或超过工具调用预算';
+            options.skip([approved.call, ...remaining], reason);
+            return { kind: 'incomplete', step, reason };
         }
+        const batch = await options.dispatch(remaining, { step, toolCalls }, approved);
+        if (batch.kind !== 'done') return batch;
+        toolCalls = batch.toolCalls;
+    }
+
+    while (true) {
         if (step >= options.maxSteps) return { kind: 'incomplete', step, reason: '已达到最大步骤' };
 
         step++;
@@ -48,16 +58,19 @@ export async function agentLoop(
                 : { kind: 'final', step, content: decision.content };
         }
 
-        remaining = decision.kind === 'tool_calls' ? decision.calls : [decision];
-        const ids = remaining.map(call => call.callId);
+        const calls = decision.kind === 'tool_calls' ? decision.calls : [decision];
+        const ids = calls.map(call => call.callId);
         if (!ids.length || ids.some(id => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length) {
             return { kind: 'failed', error: '工具调用 ID 缺失或重复，整批未执行' };
         }
-        options.recordCalls(remaining);
+        options.recordCalls(calls);
         // A provider can ignore the empty tool list. The runtime still owns the limit.
         if (reason) {
-            options.skip(remaining, reason);
+            options.skip(calls, reason);
             return { kind: 'incomplete', step, reason };
         }
+        const batch = await options.dispatch(calls, { step, toolCalls });
+        if (batch.kind !== 'done') return batch;
+        toolCalls = batch.toolCalls;
     }
 }

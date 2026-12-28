@@ -1,27 +1,42 @@
-import { configuredModel } from './config.ts';
-export * from './config.ts';
-import { HarnessRuntime, type RuntimeOptions } from './runtime.ts';
-import { Store } from './store.ts';
-import { ToolRegistry } from './tools.ts';
-import type { Provider } from './types.ts';
+import type { Provider } from './models/provider.ts';
+import { defaults } from './config/settings.ts';
+import { loadConfig } from './config/loader.ts';
+import { HarnessRuntime, type RuntimeOptions } from './agent/runtime.ts';
+import { Store } from './storage/store.ts';
+import { ToolRegistry } from './tools/registry.ts';
 
-export * from './types.ts';
-export * from './model.ts';
-export * from './policy.ts';
-export * from './runtime.ts';
-export * from './store.ts';
-export * from './tools.ts';
+export type { Settings, Overrides } from './config/settings.ts';
+export * from './config/loader.ts';
+export * from './tools/types.ts';
+export * from './policy/types.ts';
+export * from './agent/types.ts';
+export * from './models/provider.ts';
+export * from './agent/events.ts';
+export * from './shared.ts';
+export * from './models/openai.ts';
+export * from './policy/engine.ts';
+export * from './agent/runtime.ts';
+export * from './storage/store.ts';
+export * from './tools/registry.ts';
+export { ToolAccessError, argsHash, stableJson, validateArgs } from './tools/validation.ts';
 
 export interface HarnessOptions extends Pick<RuntimeOptions, 'policy' | 'maxSteps' | 'maxToolCalls' | 'approvalTtlMs'> {
     dbFile: string;
     workspace: string;
     model?: Provider;
+    config?: ReturnType<typeof loadConfig>;
 }
 
 /** Each caller owns its SQLite connection and closes it after the last command. */
-export function createHarness({ dbFile, workspace, model = configuredModel(), ...options }: HarnessOptions) {
-    const registry = new ToolRegistry(workspace);
+export function createHarness({ dbFile, workspace, model, config, ...options }: HarnessOptions) {
+    // Explicitly injected providers stay isolated from the user's profile.
+    if (!model) {
+        config ??= loadConfig();
+        model = config.provider();
+    }
+    const settings = config?.settings ?? defaults;
+    const registry = new ToolRegistry(workspace, settings.tools);
     const store = new Store(dbFile);
-    const runtime = new HarnessRuntime({ ...options, store, model, registry });
+    const runtime = new HarnessRuntime({ ...settings.agent, ...options, store, model, registry });
     return { store, registry, runtime, close: () => store.close() };
 }

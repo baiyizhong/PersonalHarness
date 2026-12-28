@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
-import type { HarnessEvent, Message, RunResult, Session } from '@personal-harness/core';
+import type { HarnessEvent, Message, RunResult, Session, Settings } from '@personal-harness/core';
 
 const ph = path.resolve(import.meta.dirname, '../ph');
 const exec = promisify(execFile);
@@ -23,7 +23,7 @@ async function fixture(t: TestContext, replies: object[] = []) {
     const workspace = path.join(dir, 'work');
     // Isolate both configuration paths. Never inherit the developer's API credentials.
     const env: NodeJS.ProcessEnv = { HOME: dir, USERPROFILE: dir, HARNESS_DB: db };
-    const requests: { messages: { role: string; content: string; tool_call_id?: string; tool_calls?: { id: string }[] }[]; tools?: unknown[] }[] = [];
+    const requests: { temperature: number; messages: { role: string; content: string; tool_call_id?: string; tool_calls?: { id: string }[] }[]; tools?: unknown[] }[] = [];
     if (replies.length) {
         const server = createServer(async (req, res) => {
             let raw = '';
@@ -33,6 +33,10 @@ async function fixture(t: TestContext, replies: object[] = []) {
             const message = replies.shift();
             if (!message || req.url !== '/v1/chat/completions' || req.headers.authorization !== 'Bearer fixture') {
                 res.writeHead(400).end();
+                return;
+            }
+            if ('limited' in message) {
+                res.writeHead(429, { 'Retry-After': '0' }).end();
                 return;
             }
             res.end(JSON.stringify({ choices: [{ message }] }));
@@ -53,13 +57,13 @@ async function fixture(t: TestContext, replies: object[] = []) {
     async function cli<T>(args: string[]): Promise<T> {
         return JSON.parse((await run(args)).stdout);
     }
-    return { db, workspace, dir, cli, run, requests };
+    return { db, workspace, dir, cli, run, requests, env };
 }
 
 test('help and version do not create a database or a workspace', async t => {
     const { run, db, workspace } = await fixture(t);
     assert.match((await run([])).stdout, /ph run/);
-    assert.equal((await run(['--version'])).stdout.trim(), '0.2.1');
+    assert.equal((await run(['--version'])).stdout.trim(), '0.2.2');
     assert.equal(existsSync(db), false);
     assert.equal(existsSync(workspace), false);
     await assert.rejects(run(['run', 'demo']), /缺少 消息/);
@@ -171,4 +175,96 @@ test('03 budget: the HTTP request omits tools on the last step and asks for a su
     assert.ok(requests[6]?.tools?.length);
     assert.equal(requests[7]?.tools, undefined);
     assert.match(requests[7]!.messages[0]!.content, /禁止调用工具/);
+});
+
+test('config merges per field, keeps credentials private and works offline', async t => {
+    const { cli, env, dir, db, workspace } = await fixture(t);
+    assert.equal((await cli<Settings>(['config'])).agent.maxSteps, 8);
+    const home = path.join(dir, '.personalharness');
+    mkdirSync(home);
+    writeFileSync(path.join(home, 'config.json'), JSON.stringify({
+        agent: { maxSteps: 6, maxToolCalls: 9 }, tools: { command: { timeoutMs: 700 } },
+        providers: { hidden: { baseUrl: 'https://private.invalid' } },
+    }));
+    writeFileSync(path.join(home, 'auth.json'), 'invalid');
+    assert.equal((await cli<Settings>(['config'])).agent.maxSteps, 6);
+    env.HARNESS_AGENT_MAX_STEPS = '5';
+    env.HARNESS_TOOLS_COMMAND_MAX_OUTPUT_BYTES = '128';
+    env.LLM_API_KEY = 'secret-value';
+    assert.equal((await cli<Settings>(['config'])).agent.maxSteps, 5);
+    const config = await cli<Settings>(['--set', 'agent.maxSteps=3', '--set', 'model.temperature=0', 'config']);
+    assert.deepEqual(config.agent, { maxSteps: 3, maxToolCalls: 9, approvalTtlMs: 600000 });
+    assert.deepEqual(config.tools.command, { timeoutMs: 700, maxOutputBytes: 128 });
+    assert.equal(config.model.temperature, 0);
+    assert.doesNotMatch(JSON.stringify(config), /secret-value|private.invalid/);
+    assert.ok(!existsSync(db) && !existsSync(workspace));
+});
+
+test('config rejects invalid values and unknown fields before creating a run', async t => {
+    const { run, env, dir, db, workspace } = await fixture(t);
+    await assert.rejects(run(['--set', 'agent.maxStep=1', 'run', 'a', 'hi']), /未知配置/);
+    env.HARNESS_MODEL_TEMPERATURE = 'NaN';
+    await assert.rejects(run(['run', 'a', 'hi']), /model.temperature/);
+    delete env.HARNESS_MODEL_TEMPERATURE;
+    const home = path.join(dir, '.personalharness');
+    mkdirSync(home);
+    writeFileSync(path.join(home, 'config.json'), '{"tools":{"file":{"maxBytes":"1"}}}');
+    await assert.rejects(run(['run', 'a', 'hi']), /tools.file.maxBytes/);
+    assert.ok(!existsSync(db) && !existsSync(workspace));
+});
+
+test('config reaches model HTTP and preserves a smaller run budget across approvals', async t => {
+    const { cli, requests, dir, workspace } = await fixture(t, [
+        call('w', 'workspace.write', { path: 'ok', content: '中' }), { content: 'done' },
+    ]);
+    const home = path.join(dir, '.personalharness');
+    mkdirSync(home);
+    writeFileSync(path.join(home, 'config.json'), '{"model":{"temperature":0.75},"tools":{"file":{"maxBytes":3}}}');
+    const pending = await cli<RunResult>(['--set', 'agent.maxSteps=2', 'run', 'a', 'write']);
+    assert.equal(pending.status, 'waiting_approval');
+    const result = await cli<RunResult>(['approve', pending.runId, 'approve']);
+    assert.equal(result.status, 'incomplete');
+    assert.equal(readFileSync(path.join(workspace, 'ok'), 'utf8'), '中');
+    assert.equal(requests[0]?.temperature, 0.75);
+    assert.equal(requests[1]?.tools, undefined);
+});
+
+test('config enforces UTF-8 bytes before approval and again before execution', async t => {
+    const write = call('w', 'workspace.write', { path: 'out', content: '中文' });
+    const { cli, workspace, env } = await fixture(t, [write, { content: 'too big' }, write]);
+    env.HARNESS_TOOLS_FILE_MAX_BYTES = '5';
+    const rejected = await cli<RunResult>(['run', 'a', 'write']);
+    assert.equal(rejected.status, 'succeeded');
+    const history = await cli<Message[]>(['history', 'a']);
+    assert.equal(JSON.parse(history.find(m => m.role === 'tool')!.content).code, 'INVALID_ARGUMENTS');
+    const pending = await cli<RunResult>(['--set', 'tools.file.maxBytes=6', 'run', 'b', 'write']);
+    assert.equal(pending.status, 'waiting_approval');
+    const result = await cli<RunResult>(['approve', pending.runId, 'approve']);
+    assert.equal(result.status, 'failed');
+    assert.ok(!existsSync(path.join(workspace, 'out')));
+});
+
+test('config maxRetries=0 makes one HTTP attempt on rate limit', async t => {
+    const { cli, requests } = await fixture(t, [{ limited: true }]);
+    const result = await cli<RunResult>(['--set', 'model.maxRetries=0', 'run', 'a', 'hi']);
+    assert.equal(result.status, 'failed');
+    assert.match(result.error!, /429/);
+    assert.equal(requests.length, 1);
+});
+
+test('config preserves a tool budget across approval and skips the batch tail', async t => {
+    const { cli, requests, workspace } = await fixture(t, [
+        { tool_calls: [
+            ...call('one', 'workspace.write', { path: 'one', content: '1' }).tool_calls,
+            ...call('two', 'workspace.write', { path: 'two', content: '2' }).tool_calls,
+        ] },
+        { content: 'only one' },
+    ]);
+    const pending = await cli<RunResult>(['--set', 'agent.maxToolCalls=1', 'run', 'a', 'write']);
+    const result = await cli<RunResult>(['approve', pending.runId, 'approve']);
+    assert.equal(result.status, 'incomplete');
+    assert.equal(result.toolCalls, 1);
+    assert.equal(requests[1]?.tools, undefined);
+    assert.equal(readFileSync(path.join(workspace, 'one'), 'utf8'), '1');
+    assert.ok(!existsSync(path.join(workspace, 'two')));
 });

@@ -1,8 +1,9 @@
+import type { Provider } from '../models/provider.ts';
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { createModel, OpenAICompatibleModel } from './model.ts';
-import type { Provider } from './types.ts';
+import { OpenAICompatibleModel } from '../models/openai.ts';
+import { defaults, resolveSettings, type Settings, type Overrides } from './settings.ts';
 
 function object(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -31,17 +32,28 @@ function readSettings(file: string, secret: boolean): Record<string, unknown> | 
     return parsed;
 }
 
-export function configuredModel(
+export function loadConfig(
     env: NodeJS.ProcessEnv = process.env,
     file = path.join(homedir(), '.personalharness', 'config.json'),
-): Provider {
+    overrides?: Overrides,
+) {
+    const source = readSettings(file, false);
+    const settings = resolveSettings(source ?? {}, env, overrides);
+    return { settings, provider: () => selectProvider(env, file, source, settings.model) };
+}
+
+export function configuredModel(env?: NodeJS.ProcessEnv, file?: string): Provider {
+    return loadConfig(env, file).provider();
+}
+
+function selectProvider(env: NodeJS.ProcessEnv, file: string, settings: Record<string, unknown> | undefined,
+    options: Settings['model']): Provider {
     // Old offline scripts must not silently send their inputs to a paid endpoint.
     if (env.HARNESS_MODEL_MODE && env.HARNESS_MODEL_MODE !== 'real') {
         throw new Error('已移除本地演示模式。确认使用真实模型后，请取消设置 HARNESS_MODEL_MODE');
     }
-    if (env.LLM_API_KEY !== undefined || env.OPENAI_API_KEY !== undefined) return createModel(env);
+    if (env.LLM_API_KEY !== undefined || env.OPENAI_API_KEY !== undefined) return createModel(env, options);
 
-    const settings = readSettings(file, false);
     if (!settings) throw new Error('未配置模型，请设置 LLM_API_KEY，或配置 ~/.personalharness/config.json 和 auth.json');
     const { defaultProvider: id, defaultModel: model, providers } = settings;
     if (typeof id !== 'string' || !id.trim() || typeof model !== 'string' || !model.trim() ||
@@ -63,7 +75,7 @@ export function configuredModel(
         throw new Error('auth.json 缺少当前服务的有效 API 密钥');
     }
     if (entry.origin !== url.origin) throw new Error('auth.json 的 origin 与模型接口不一致');
-    return new OpenAICompatibleModel({ baseUrl: url.href, model: model.trim(), apiKey: entry.key.trim() });
+    return new OpenAICompatibleModel({ ...options, baseUrl: url.href, model: model.trim(), apiKey: entry.key.trim() });
 }
 
 export function describeModel(provider: Provider) {
@@ -71,4 +83,20 @@ export function describeModel(provider: Provider) {
         return { modelMode: 'real', model: provider.model, origin: new URL(provider.baseUrl).origin };
     }
     return { modelMode: 'custom' };
+}
+
+export function createModel(env: NodeJS.ProcessEnv = process.env, options = defaults.model): Provider {
+    const llmKey = env.LLM_API_KEY?.trim();
+    const apiKey = llmKey || env.OPENAI_API_KEY?.trim();
+    if (!apiKey) throw new Error('请设置有效的 LLM_API_KEY 或 OPENAI_API_KEY');
+    const baseUrl = env.LLM_BASE_URL || env.OPENAI_BASE_URL;
+    // A key inherited from another OpenAI client must not silently go to DeepSeek.
+    if (!llmKey && !baseUrl) {
+        throw new Error('使用 OPENAI_API_KEY 时请显式配置 OPENAI_BASE_URL 或 LLM_BASE_URL');
+    }
+    return new OpenAICompatibleModel({
+        ...options, apiKey,
+        baseUrl: baseUrl || 'https://api.deepseek.com/v1',
+        model: env.LLM_MODEL || env.OPENAI_MODEL || 'deepseek-chat',
+    });
 }
