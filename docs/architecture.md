@@ -29,23 +29,39 @@ packages/
     │   ├── loop.ts
     │   ├── executor.ts
     │   ├── messages.ts
-    │   └── journal.ts
+    │   ├── journal.ts
+    │   ├── events.ts
+    │   └── types.ts
     ├── config/                   参数合并与服务选择
     │   ├── settings.ts
     │   └── loader.ts
-    ├── models/openai.ts          OpenAI 兼容协议、HTTP 请求与限流重试
+    ├── models/
+    │   ├── provider.ts           模型决策与用量契约
+    │   ├── openai.ts             OpenAI 兼容适配器
+    │   ├── openai-codec.ts       请求编码和响应解析
+    │   ├── http.ts               HTTP 请求与超时
+    │   └── retry.ts              限流重试策略
     ├── prompts/system.ts         普通决策和预算收尾的系统提示词
     ├── policy/                   权限判断与审批状态
+    │   ├── types.ts
     │   ├── engine.ts
     │   └── approval.ts
     ├── tools/                    工具注册、参数校验和内置实现
+    │   ├── types.ts
     │   ├── registry.ts
     │   ├── validation.ts
     │   ├── file.ts
     │   ├── calculator.ts
     │   └── command.ts
-    ├── store.ts                  SQLite 持久化
-    ├── types.ts                  共享契约
+    ├── storage/
+    │   ├── store.ts              公开接口与连接生命周期
+    │   ├── database.ts           SQLite 初始化及兼容迁移
+    │   ├── sessions.ts           会话列表与更新时间
+    │   ├── runs.ts               运行状态与待审批进度
+    │   ├── messages.ts           消息写入与历史查询
+    │   ├── events.ts             事件写入与读取
+    │   └── approvals.ts          待审批查询与条件更新
+    ├── shared.ts                 时间与错误格式化
     └── ids.ts                    ID 生成
 ```
 
@@ -56,18 +72,28 @@ packages/
 - 增加模型协议时，在 `models/` 实现 `Provider`，在 [loader.ts](../packages/core/src/config/loader.ts) 接入服务选择。在 [settings.ts](../packages/core/src/config/settings.ts) 定义可配置的运行参数。
 - CLI 只从 `@personal-harness/core` 导入公开接口。Core 内部直接引用所属模块，避免通过顶层 `index.ts` 反向导入。
 
+### 从一次模型请求看各层职责
+
+[OpenAICompatibleModel](../packages/core/src/models/openai.ts) 用 [encodeRequest](../packages/core/src/models/openai-codec.ts) 将消息和工具定义转换成请求体。[postJson](../packages/core/src/models/http.ts) 只序列化一次，同一决策的所有尝试共享超时期限。遇到非成功响应时，[retryDelayMs](../packages/core/src/models/retry.ts) 只为 HTTP 429 计算等待时间。返回 0 表示立即重试，返回 `undefined` 表示停止。成功后由 `decodeResponse` 解析决策和 Token 用量。重试不会重新执行工具。
+
+### 从一次审批看数据写入
+
+[Store](../packages/core/src/storage/store.ts) 为所有查询模块提供同一条 SQLite 连接。[database.ts](../packages/core/src/storage/database.ts) 打开数据库并补齐旧库缺失的列。[approvals.ts](../packages/core/src/storage/approvals.ts) 只允许更新仍处于 pending 的审批记录。[runs.ts](../packages/core/src/storage/runs.ts) 保存运行进度。审批是否过期、参数是否匹配由 [policy/approval.ts](../packages/core/src/policy/approval.ts) 判断。
+
+可以单独运行 `node --test test/models.test.ts test/storage.test.ts`，检查协议往返、限流策略和数据库重开后的记录。测试使用临时目录，无需 API 密钥。
+
 ## 核心契约
 
-[类型定义](../packages/core/src/types.ts) 集中描述 Core 对外提供的接口和数据。
+各模块维护自己的类型，调用方通过 [Core 入口](../packages/core/src/index.ts) 统一导入。
 
 | 契约 | 责任 |
 |---|---|
-| Provider / Decision | 根据消息和工具定义返回最终回答、单个工具请求或有序的一批请求 |
-| ToolSpec / Tool | 定义工具 ID、参数、风险、审批要求和执行函数。传给模型的定义不含执行函数 |
-| Registry / Policy | 查找工具并判断放行、拒绝或需要审批 |
-| Session / Message | 会话摘要和按顺序保存的消息，工具请求与返回通过 toolCallId 配对 |
-| RunResult | 描述一次运行的状态、步骤、调用次数、错误和待审批信息 |
-| HarnessEvent / EventPayloads | 用事件类型区分载荷，保留 v0.1 的 payloadJson 字段 |
+| [Provider / Decision](../packages/core/src/models/provider.ts) | 根据消息和工具定义返回最终回答、单个工具请求或有序的一批请求 |
+| [ToolSpec / Tool](../packages/core/src/tools/types.ts) | 定义工具 ID、参数、风险、审批要求和执行函数。传给模型的定义不含执行函数 |
+| [Registry](../packages/core/src/tools/types.ts) / [Policy](../packages/core/src/policy/types.ts) | 查找工具并判断放行、拒绝或需要审批 |
+| [Session / Message](../packages/core/src/agent/types.ts) | 会话摘要和按顺序保存的消息，工具请求与返回通过 toolCallId 配对 |
+| [RunResult](../packages/core/src/agent/types.ts) | 描述一次运行的状态、步骤、调用次数、错误和待审批信息 |
+| [HarnessEvent / EventPayloads](../packages/core/src/agent/events.ts) | 用事件类型区分载荷，保留 v0.1 的 payloadJson 字段 |
 
 以下示例使用[用户配置的模型](../README.md#数据与模型)，运行时可能产生 API 费用。也可以用 `model` 参数显式传入自定义 Provider。
 
@@ -118,7 +144,7 @@ try {
 
 [消息模块](../packages/core/src/agent/messages.ts) 从当前运行最后一条助手请求中减去已完成的有序结果，得到当前审批项和剩余调用。批准时复核工作区、工具、调用 ID 和参数。等待审批前已经计入工具预算，批准时不重复计数。完成审批项之后才处理本批其余调用。
 
-[SQLite 存储](../packages/core/src/store.ts) 为 messages 增加可空的 `tool_calls_json`，在打开旧库时自动补列。普通单调用继续使用既有的单值字段。旧版缺少结果的消息只在模型视图中补为 `UNKNOWN_RESULT`，不会改写原始记录。旧程序无法完整理解新版批量消息，回退前请保留数据库备份。
+[SQLite 存储](../packages/core/src/storage/store.ts) 为 messages 增加可空的 `tool_calls_json`，在打开旧库时自动补列。普通单调用继续使用既有的单值字段。旧版缺少结果的消息只在模型视图中补为 `UNKNOWN_RESULT`，不会改写原始记录。旧程序无法完整理解新版批量消息，回退前请保留数据库备份。
 
 审批续跑依赖成功持久化的状态。SQLite 与文件操作之间没有分布式事务，进程崩溃时不能保证自动恢复。待审批检查也不等于跨进程的运行互斥。请避免并发操作同一会话。
 

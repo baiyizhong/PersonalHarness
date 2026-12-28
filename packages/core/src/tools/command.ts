@@ -1,6 +1,6 @@
+import type { Tool } from './types.ts';
 import { spawn } from 'node:child_process';
 import type { Settings } from '../config/settings.ts';
-import type { Tool } from '../types.ts';
 import { text, ToolAccessError } from './validation.ts';
 
 export function commandTool(run: (command: string) => Promise<string>): Tool {

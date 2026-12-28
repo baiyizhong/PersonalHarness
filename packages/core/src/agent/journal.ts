@@ -1,5 +1,8 @@
-import { EventType, type Decision, type PolicyDecision, type Risk, type ToolCall } from '../types.ts';
-import type { RunRow, Store } from '../store.ts';
+import { EventType } from './events.ts';
+import type { Decision } from '../models/provider.ts';
+import type { PolicyDecision } from '../policy/types.ts';
+import type { Risk, ToolCall } from '../tools/types.ts';
+import type { RunRow, Store } from '../storage/store.ts';
 import { callMessage, pairedHistory } from './messages.ts';
 
 type JournalStore = Pick<Store, 'addMessage' | 'addEvent' | 'updateRun' | 'getMessages'>;

@@ -1,5 +1,5 @@
-import type { Message, ToolCall } from '../types.ts';
-
+import type { Message } from './types.ts';
+import type { ToolCall } from '../tools/types.ts';
 // v0.2.0 saved a single request in three columns. Only batches need the new JSON column.
 export function callsOf(message: Message): ToolCall[] {
     if (message.role !== 'assistant') return [];

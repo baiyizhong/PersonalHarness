@@ -1,6 +1,6 @@
+import type { Tool } from './types.ts';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Tool } from '../types.ts';
 import { text, ToolAccessError } from './validation.ts';
 
 export function safePath(workspace: string, requestedPath: unknown) {

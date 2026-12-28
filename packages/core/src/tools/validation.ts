@@ -1,5 +1,5 @@
+import type { ToolArgs, ToolSchema } from './types.ts';
 import { createHash } from 'node:crypto';
-import type { ToolArgs, ToolSchema } from '../types.ts';
 
 export class ToolAccessError extends Error {}
 

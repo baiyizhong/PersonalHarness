@@ -1,7 +1,7 @@
+import type { Registry, Tool, ToolSpec } from './types.ts';
 import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { defaults, type Settings } from '../config/settings.ts';
-import type { Registry, Tool, ToolSpec } from '../types.ts';
 import { calculatorTool } from './calculator.ts';
 import { commandTool, runReadonlyCommand } from './command.ts';
 import { fileTools, safePath } from './file.ts';

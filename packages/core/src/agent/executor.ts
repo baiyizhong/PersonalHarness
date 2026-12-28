@@ -1,8 +1,9 @@
-import { errorMessage } from '../types.ts';
+import type { Policy } from '../policy/types.ts';
+import { errorMessage } from '../shared.ts';
+import type { Registry, Tool, ToolCall, ToolContext } from '../tools/types.ts';
 import { ToolAccessError, validateArgs } from '../tools/validation.ts';
 import type { ApprovedCall, BatchResult, Position } from './loop.ts';
 import type { RunJournal, ToolProblem } from './journal.ts';
-import type { Policy, Registry, Tool, ToolCall, ToolContext } from '../types.ts';
 
 interface DispatchOptions {
     journal: Pick<RunJournal, 'countTool' | 'toolRequested' | 'policyEvaluated' | 'toolResult' | 'skip'>;

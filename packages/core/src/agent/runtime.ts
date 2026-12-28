@@ -1,5 +1,10 @@
+import { EventType } from './events.ts';
+import { RunStatus, type RunResult } from './types.ts';
+import type { Provider } from '../models/provider.ts';
+import type { Policy } from '../policy/types.ts';
+import { errorMessage, nowIso } from '../shared.ts';
+import type { Registry, Tool, ToolArgs } from '../tools/types.ts';
 import { defaults } from '../config/settings.ts';
-import { errorMessage, nowIso, EventType, RunStatus } from '../types.ts';
 import { newId } from '../ids.ts';
 import { agentLoop, type Resume } from './loop.ts';
 import { dispatchBatch } from './executor.ts';
@@ -8,8 +13,7 @@ import { pendingCalls } from './messages.ts';
 import { openApproval, resolveApproval } from '../policy/approval.ts';
 import { PolicyEngine } from '../policy/engine.ts';
 
-import type { Policy, Provider, Registry, RunResult, Tool, ToolArgs } from '../types.ts';
-import type { PendingTool, RunRow, Store } from '../store.ts';
+import type { PendingTool, RunRow, Store } from '../storage/store.ts';
 
 export interface RuntimeOptions {
     store: Pick<Store, 'getRun' | 'createRun' | 'updateRun' | 'addMessage' | 'getMessages'

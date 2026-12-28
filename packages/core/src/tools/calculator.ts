@@ -1,4 +1,4 @@
-import type { Tool } from '../types.ts';
+import type { Tool } from './types.ts';
 import { text } from './validation.ts';
 
 export function calculatorTool(): Tool {

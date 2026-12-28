@@ -1,9 +1,9 @@
+import type { Provider } from '../models/provider.ts';
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { OpenAICompatibleModel } from '../models/openai.ts';
 import { defaults, resolveSettings, type Settings, type Overrides } from './settings.ts';
-import type { Provider } from '../types.ts';
 
 function object(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
