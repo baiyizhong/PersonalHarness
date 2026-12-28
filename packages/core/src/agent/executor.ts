@@ -22,17 +22,22 @@ function problem(code: string, message: string, recoverable: boolean): Preparati
     return { kind: 'error', problem: { code, message, recoverable } };
 }
 
-function prepare({ journal, registry, policy }: DispatchOptions, call: ToolCall, step: number): Preparation {
+async function prepare(
+    { journal, registry, policy }: DispatchOptions, call: ToolCall, step: number, approvedTool?: Tool,
+): Promise<Preparation> {
     const { args, toolName } = call;
-    const tool = registry.get(toolName);
+    const tool = approvedTool ?? registry.get(toolName);
     if (!tool) return problem('UNKNOWN_TOOL', '未知工具 ' + toolName, true);
     try {
         if (call.invalidArguments !== undefined) throw new Error('模型工具参数必须是合法的 JSON 对象');
         validateArgs(tool.schema, args);
-        tool.validate?.(args);
+        // A validator must not rewrite the arguments already verified by resolveApproval.
+        await tool.validate?.(approvedTool ? structuredClone(args) : args);
     } catch (error) {
-        return problem('INVALID_ARGUMENTS', errorMessage(error), true);
+        return problem('INVALID_ARGUMENTS', errorMessage(error), !approvedTool);
     }
+    // Approval covers the policy decision, but the tool's constraints may have changed.
+    if (approvedTool) return { kind: 'execute', tool };
     journal.toolRequested(step, call, tool.risk);
     let evaluation;
     try {
@@ -68,19 +73,16 @@ export async function dispatchBatch(
     for (const [index, call] of calls.entries()) {
         // Only the verified head was counted before the pause. The tail gets normal policy checks.
         const resumed = index === 0 ? approved : undefined;
-        let action: Preparation;
-        if (resumed) {
-            action = { kind: 'execute', tool: resumed.tool };
-        } else {
+        if (!resumed) {
             if (toolCalls >= options.maxToolCalls) {
                 journal.skip(calls.slice(index), '已用完工具调用预算');
                 break;
             }
             journal.countTool(++toolCalls);
-            action = prepare(options, call, step);
-            if (action.kind === 'approval') return { kind: 'approval', step, tool: action.tool, call };
         }
 
+        const action = await prepare(options, call, step, resumed?.tool);
+        if (action.kind === 'approval') return { kind: 'approval', step, tool: action.tool, call };
         const result = action.kind === 'error' ? action.problem
             : await execute(options.context, action.tool, call, Boolean(resumed));
         // Persistence failures must never trigger a second execution.

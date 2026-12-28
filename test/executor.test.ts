@@ -27,6 +27,33 @@ function fixture() {
     return { trace, tool, call, options };
 }
 
+test('executor waits for async validation before policy and execution', async () => {
+    const { trace, tool, call, options } = fixture();
+    tool.validate = async ({ id }) => {
+        await Promise.resolve();
+        trace.push('validate ' + id);
+        if (id === 'a') throw new Error('invalid input');
+    };
+    options.policy.evaluate = () => ({ decision: 'allow', reason: 'ok' });
+    options.journal.toolResult = (_, result) => {
+        trace.push(typeof result === 'string' ? result : result.code);
+    };
+    const result = await dispatchBatch(options, [call('a'), call('b')], { step: 1, toolCalls: 0 });
+    assert.deepEqual(trace, [
+        'count 1', 'validate a', 'INVALID_ARGUMENTS',
+        'count 2', 'validate b', 'request b', 'allow', 'execute b', 'ok',
+    ]);
+    assert.deepEqual(result, { kind: 'done', toolCalls: 2 });
+});
+
+test('revalidation cannot rewrite the arguments covered by approval', async () => {
+    const { trace, tool, call, options } = fixture();
+    tool.validate = async args => { args.id = 'different'; };
+    const result = await dispatchBatch(options, [], { step: 1, toolCalls: 1 }, { tool, call: call('a') });
+    assert.deepEqual(result, { kind: 'done', toolCalls: 1 });
+    assert.deepEqual(trace, ['execute a', 'result a']);
+});
+
 test('executor resumes only the approved call and checks the next call independently', async () => {
     const { trace, tool, call, options } = fixture();
     const second = call('b');
