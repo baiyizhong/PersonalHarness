@@ -1,5 +1,6 @@
 import type { Tool } from './types.ts';
-import { spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
 import type { Settings } from '../config/settings.ts';
 import { text, ToolAccessError } from './validation.ts';
 
@@ -17,6 +18,22 @@ export function commandTool(run: (command: string) => Promise<string>): Tool {
     };
 }
 
+function terminateCommand(child: ChildProcess) {
+    const { pid } = child;
+    if (!pid) return;
+    if (process.platform === 'win32') {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+        execFile(taskkill, ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 1000 }, error => {
+            if (error) child.kill('SIGKILL');
+        });
+        return;
+    }
+    // Helpers may still own the pipes after the process group leader exits.
+    try { process.kill(-pid, 'SIGKILL'); }
+    catch { child.kill('SIGKILL'); }
+}
+
 export function runReadonlyCommand(workspace: string, limits: Settings['tools']['command'], command: string): Promise<string> {
     if (/[;&|><`$()]/.test(command)) throw new ToolAccessError('命令包含被禁止的 shell 元字符');
     const argv = command.trim().split(/\s+/).filter(Boolean);
@@ -29,20 +46,27 @@ export function runReadonlyCommand(workspace: string, limits: Settings['tools'][
     const [program, ...args] = argv;
     if (!program) throw new Error('命令不能为空');
     return new Promise<string>((resolve, reject) => {
-        const child = spawn(program, args, { cwd: workspace, shell: false });
+        const child = spawn(program, args, {
+            cwd: workspace, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
+            detached: process.platform !== 'win32',
+        });
         const { timeoutMs, maxOutputBytes } = limits;
         const stdout: Buffer[] = [];
         const stderr: Buffer[] = [];
         let bytes = 0;
-        let failure: Error | undefined;
+        let stopped = false;
         function stop(reason: string) {
-            if (failure) return;
-            failure = new Error(reason);
-            child.kill('SIGKILL');
+            if (stopped) return;
+            stopped = true;
+            clearTimeout(timer);
+            reject(new Error(reason));
+            child.stdout.destroy();
+            child.stderr.destroy();
+            terminateCommand(child);
         }
         const timer = setTimeout(() => stop('命令执行超时'), timeoutMs);
         function collect(target: Buffer[], chunk: Buffer) {
-            if (failure) return;
+            if (stopped) return;
             bytes += chunk.length;
             if (bytes > maxOutputBytes) stop('命令输出超过 ' + maxOutputBytes + ' 字节限制');
             else target.push(chunk);
@@ -52,8 +76,8 @@ export function runReadonlyCommand(workspace: string, limits: Settings['tools'][
         child.on('error', (error) => { clearTimeout(timer); reject(error); });
         child.on('close', (code) => {
             clearTimeout(timer);
-            if (failure) reject(failure);
-            else if (code !== 0) reject(new Error(Buffer.concat(stderr).toString().trim() || `命令退出码 ${code}`));
+            if (stopped) return;
+            if (code !== 0) reject(new Error(Buffer.concat(stderr).toString().trim() || `命令退出码 ${code}`));
             else resolve(Buffer.concat(stdout).toString().trim() || '(无输出)');
         });
     });

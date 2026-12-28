@@ -172,6 +172,30 @@ test('04 batch: duplicate IDs fail before any part of the batch runs', async t =
     assert.deepEqual(store.getMessages('demo').map(m => m.role), ['user']);
 });
 
+test('04 batch: approval rechecks the current schema and validator without recounting the call', async t => {
+    const { runtime, store, registry, workspace } = setup(t, async () =>
+        batch(write('first', 'out'), write('next', 'other')));
+    const original = registry.get('workspace.write')!;
+    for (const id of ['schema', 'validator']) {
+        registry.register(original);
+        const pending = await runtime.run(id, 'write');
+        assert.equal(pending.status, 'waiting_approval');
+        if (id === 'schema') {
+            registry.register({ ...original, schema: { ...original.schema, required: ['newField'] } });
+        } else {
+            registry.register({ ...original, async validate() { throw new Error('no longer valid'); } });
+        }
+        const done = await runtime.approve(pending.runId, 'approve');
+        assert.equal(done.status, 'failed');
+        assert.equal(done.toolCalls, 1);
+        assert.equal(store.getPendingApproval(done.runId), null);
+        assert.equal(existsSync(join(workspace, 'out')), false);
+        const results = store.getMessages(id).filter(m => m.role === 'tool').map(m => JSON.parse(m.content));
+        assert.deepEqual(results.map(r => r.code), ['INVALID_ARGUMENTS', 'SKIPPED']);
+        assert.equal(results[0].recoverable, false);
+    }
+});
+
 test('04 batch: a failed approved write never dispatches the following tool', async t => {
     let requests = 0;
     const { runtime, store } = setup(t, async () => {

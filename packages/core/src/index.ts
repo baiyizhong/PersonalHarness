@@ -37,6 +37,11 @@ export function createHarness({ dbFile, workspace, model, config, ...options }: 
     const settings = config?.settings ?? defaults;
     const registry = new ToolRegistry(workspace, settings.tools);
     const store = new Store(dbFile);
-    const runtime = new HarnessRuntime({ ...settings.agent, ...options, store, model, registry });
+    const runtime = new HarnessRuntime({
+        store, model, registry, policy: options.policy,
+        maxSteps: options.maxSteps ?? settings.agent.maxSteps,
+        maxToolCalls: options.maxToolCalls ?? settings.agent.maxToolCalls,
+        approvalTtlMs: options.approvalTtlMs ?? settings.agent.approvalTtlMs,
+    });
     return { store, registry, runtime, close: () => store.close() };
 }

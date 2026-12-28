@@ -23,7 +23,7 @@ export interface ToolContext {
 }
 
 export interface Tool extends ToolSpec {
-    validate?(args: ToolArgs): void;
+    validate?(args: ToolArgs): void | Promise<void>;
     execute(args: ToolArgs, context: ToolContext): Promise<string>;
 }
 

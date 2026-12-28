@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import {
-    configuredModel, describeModel, createHarness, createModel, HarnessRuntime, OpenAICompatibleModel, Store, ToolRegistry,
+    configuredModel, describeModel, createHarness, createModel, HarnessRuntime, loadConfig, OpenAICompatibleModel, Store, ToolRegistry,
     type Decision, type Provider, type Tool,
 } from '@personal-harness/core';
 
@@ -42,6 +42,31 @@ test('pre-metadata SQLite database upgrades in place and remains readable', t =>
             store.close();
         }
     }
+});
+
+test('undefined harness options preserve configured limits and explicit values take precedence', async t => {
+    const paths = fixture(t);
+    const file = path.join(paths.workspace, 'config.json');
+    const agent = { maxSteps: 1, maxToolCalls: 2, approvalTtlMs: 3000 };
+    writeFileSync(file, JSON.stringify({ agent }));
+    const config = loadConfig({}, file);
+    const model: Provider = {
+        async decide() { return { kind: 'tool_call', callId: 'list', toolName: 'workspace.list', args: {} }; },
+    };
+    const app = createHarness({ ...paths, config, model,
+        maxSteps: undefined, maxToolCalls: undefined, approvalTtlMs: undefined });
+    t.after(() => app.close());
+    const run = await app.runtime.run('demo', 'list');
+    assert.equal(run.step, 1);
+    assert.equal(run.toolCalls, 0);
+    assert.equal(app.runtime.maxToolCalls, agent.maxToolCalls);
+    assert.equal(app.runtime.approvalTtlMs, agent.approvalTtlMs);
+
+    const custom = createHarness({ ...paths, config, model, maxSteps: 4, maxToolCalls: 1, approvalTtlMs: 5000 });
+    t.after(() => custom.close());
+    assert.equal(custom.runtime.maxSteps, 4);
+    assert.equal(custom.runtime.maxToolCalls, 1);
+    assert.equal(custom.runtime.approvalTtlMs, 5000);
 });
 
 test('custom provider and tool honor tool and step budgets', async t => {
