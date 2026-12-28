@@ -13,6 +13,7 @@ type LoopResult = Failure | Pause
 
 interface LoopOptions {
     model: Provider;
+    toolsEnabled?: boolean;
     registry: Pick<Registry, 'list'>;
     maxSteps: number;
     maxToolCalls: number;
@@ -48,7 +49,7 @@ export async function agentLoop(
         const messages = options.beginStep(step);
         let decision: Decision;
         try {
-            decision = await options.model.decide(messages, reason ? [] : options.registry.list(), reason);
+            decision = await options.model.decide(messages, reason || options.toolsEnabled === false ? [] : options.registry.list(), reason);
         } catch (error) {
             return { kind: 'failed', error };
         }
@@ -65,9 +66,10 @@ export async function agentLoop(
         }
         options.recordCalls(calls);
         // A provider can ignore the empty tool list. The runtime still owns the limit.
-        if (reason) {
-            options.skip(calls, reason);
-            return { kind: 'incomplete', step, reason };
+        if (reason || options.toolsEnabled === false) {
+            const stop = reason ?? '纯对话模式禁止调用工具';
+            options.skip(calls, stop);
+            return { kind: 'incomplete', step, reason: stop };
         }
         const batch = await options.dispatch(calls, { step, toolCalls });
         if (batch.kind !== 'done') return batch;

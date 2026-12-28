@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { createHarness, loadConfig, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
+import { handleApproval, summary } from './approval.ts';
+import { activeApproval, PendingApprovalError, createHarness, loadConfig, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
 import pkg from '../package.json' with { type: 'json' };
 
 // Preserve v0.1 defaults even when ph is invoked from a different directory.
@@ -12,7 +13,9 @@ const help = `PersonalHarness ${pkg.version}
   ph model                            查看当前模型和接口域名
   ph tools                            列出工具及审批要求
   ph run <sessionId> "消息"           在指定会话中运行
-  ph approve <runId> approve|deny     批准或拒绝一次工具调用
+  ph chat <sessionId> "消息"          纯对话，不执行工具
+  ph approve <sessionId|runId> [approve|deny]  不带决定时交互确认
+  ph approve --session <sessionId> [approve|deny]  显式按会话处理
   ph sessions                         列出最近会话
   ph history <sessionId>              查看会话历史
   ph pending <sessionId>              查看最近一笔待审批操作
@@ -23,6 +26,7 @@ const help = `PersonalHarness ${pkg.version}
   ph run demo "计算 12*8"
   ph run demo "写入 hello.txt 内容为你好"
   ph pending demo
+  ph approve demo
 
 HARNESS_WORKSPACE 指定工作区，HARNESS_DB 指定 SQLite 文件。`;
 
@@ -40,19 +44,29 @@ async function execute(args: string[]) {
         overrides.set(pair.slice(0, split), pair.slice(split + 1));
         args = args.slice(2);
     }
-    const [command, id, decision] = args;
+    const [command, id] = args;
     const config = () => loadConfig(process.env, undefined, overrides);
     if (command === 'config') return config().settings;
     if (command === 'model') return describeModel(config().provider());
     const dbFile = process.env.HARNESS_DB || path.join(root, 'data', 'harness.db');
     const workspace = process.env.HARNESS_WORKSPACE || path.join(root, 'workspace');
     if (command === 'tools') return new ToolRegistry(workspace, config().settings.tools).list();
-    if (command === 'run' || command === 'approve') {
-        const target = required(id, command === 'run' ? 'sessionId' : 'runId');
-        const input = command === 'run' ? required(args.slice(2).join(' '), '消息') : required(decision, 'approve 或 deny');
+    if (command === 'run' || command === 'chat' || command === 'approve') {
+        const target = required(id, command === 'approve' ? 'sessionId 或 runId' : 'sessionId');
+        const input = command === 'approve' ? undefined : required(args.slice(2).join(' '), '消息');
         const app = createHarness({ dbFile, workspace, config: config() });
         try {
-            return command === 'run' ? await app.runtime.run(target, input) : await app.runtime.approve(target, input);
+            const result = input === undefined
+                ? await handleApproval(app.store, app.runtime, args.slice(1))
+                : await app.runtime.run(target, input, { tools: command !== 'chat' });
+            if (result.status === 'waiting_approval') {
+                const pending = app.store.getPendingApproval(result.runId);
+                if (pending) {
+                    result.message = summary(result.sessionId, pending);
+                    if (process.stderr.isTTY) console.error(result.message);
+                }
+            }
+            return result;
         } finally {
             app.close();
         }
@@ -62,10 +76,16 @@ async function execute(args: string[]) {
     const store = new Store(dbFile);
     try {
         switch (command) {
-            case 'sessions': return store.sessions();
+            case 'sessions': {
+                const sessions = store.sessions();
+                for (const session of sessions) {
+                    if (session.pending && !activeApproval(store, session.id)) session.pending = 0;
+                }
+                return sessions;
+            }
             case 'history': return store.getMessages(required(id, 'sessionId'));
             case 'events': return store.getEvents(required(id, 'runId'));
-            case 'pending': return store.getPendingApprovalForSession(required(id, 'sessionId'));
+            case 'pending': return activeApproval(store, required(id, 'sessionId'));
             default: throw new Error(`未知命令 ${command}，请运行 ph --help`);
         }
     } finally {
@@ -85,7 +105,7 @@ export async function main(args: string[]): Promise<void> {
     try {
         console.log(JSON.stringify(await execute(args), null, 2));
     } catch (error) {
-        console.error(errorMessage(error));
+        console.error(error instanceof PendingApprovalError ? summary(error.sessionId, error.approval) : errorMessage(error));
         process.exitCode = 1;
     }
 }

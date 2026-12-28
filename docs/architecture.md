@@ -1,4 +1,4 @@
-# PersonalHarness v0.2.2 架构
+# PersonalHarness v0.2.3 架构
 
 ## 调用关系
 
@@ -21,7 +21,9 @@ ph → CLI → createHarness → HarnessRuntime
 
 ```text
 packages/
-├── cli/src/main.ts
+├── cli/src/
+│   ├── approval.ts               会话名查找、摘要与终端确认
+│   └── main.ts
 └── core/src/
     ├── index.ts                  软件包公开入口与对象装配
     ├── agent/                    运行生命周期、循环、工具调度、消息配对
@@ -29,6 +31,7 @@ packages/
     │   ├── loop.ts
     │   ├── executor.ts
     │   ├── messages.ts
+    │   ├── pending.ts            检查待审批项与清理过期批次
     │   ├── journal.ts
     │   ├── events.ts
     │   └── types.ts
@@ -139,6 +142,10 @@ try {
 [执行器测试](../test/executor.test.ts) 可以脱离数据库检查这段顺序。执行工具时抛出的错误可以转为工具结果。保存结果时抛出的错误会向调用方传播并中止批次，因为工具可能已经产生实际写入，此时自动重试有重复写入的风险。
 
 ## 审批与续跑
+
+[CLI](../packages/cli/src/approval.ts) 先查出当前审批，交互时保留其 ID。提交决定时核心会复核审批 ID，避免在用户阅读参数期间把决定用于同一运行的下一笔写入。使用会话名直接批准时会处理命令启动时查到的当前申请，切勿循环自动批准。
+
+[待审批检查](../packages/core/src/agent/pending.ts) 在新输入入库前收尾过期批次，记录 `EXPIRED` 和后续的 `SKIPPED`。查询 `pending` 和 `sessions` 也触发此操作，无需后台定时器。有效审批继续阻止新输入。纯对话使用 `runtime.run(sessionId, input, { tools: false })`，仅作用于本次调用，不会持久改变会话策略。
 
 [审批模块](../packages/core/src/policy/approval.ts) 记录待审批工具、工作区、调用 ID 和参数摘要。同一会话有待审批任务时，先用 `ph pending` 核对，再用 `ph approve` 处理。批准只针对当前调用。每次遇到新的写入都需要重新核对。拒绝和过期进入 `cancelled`，不会主动向模型重试。
 

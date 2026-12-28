@@ -30,7 +30,7 @@ export function encodeRequest(model: string, temperature: number, messages: read
         messages: [
             {
                 role: 'system',
-                content: systemPrompt(finishReason),
+                content: systemPrompt(finishReason, tools.length > 0),
             },
             ...messages.map((message) => {
                 const calls = callsOf(message);

@@ -9,6 +9,7 @@ import { newId } from '../ids.ts';
 import { agentLoop, type Resume } from './loop.ts';
 import { dispatchBatch } from './executor.ts';
 import { runJournal } from './journal.ts';
+import { activeApproval, PendingApprovalError } from './pending.ts';
 import { pendingCalls } from './messages.ts';
 import { openApproval, resolveApproval } from '../policy/approval.ts';
 import { PolicyEngine } from '../policy/engine.ts';
@@ -53,9 +54,9 @@ export class HarnessRuntime {
         return run;
     }
 
-    async run(sessionId: string, input: string): Promise<RunResult> {
-        const pending = this.store.getPendingApprovalForSession(sessionId);
-        if (pending) throw new Error('请先处理当前会话的待审批操作 ' + pending.runId);
+    async run(sessionId: string, input: string, options: { tools?: boolean } = {}): Promise<RunResult> {
+        const pending = activeApproval(this.store, sessionId);
+        if (pending) throw new PendingApprovalError(sessionId, pending);
         const run = {
             id: newId('run'), sessionId, input, status: RunStatus.RUNNING,
             step: 0, toolCalls: 0, createdAt: nowIso(),
@@ -63,7 +64,7 @@ export class HarnessRuntime {
         this.store.createRun(run);
         this.store.addMessage({ sessionId, runId: run.id, role: 'user', content: input });
         this.store.addEvent(run.id, EventType.RUN_STARTED, { sessionId, input });
-        return this.continueRun(run.id);
+        return this.drive(this.requireRun(run.id), undefined, options.tools);
     }
 
     async continueRun(runId: string): Promise<RunResult> {
@@ -73,7 +74,7 @@ export class HarnessRuntime {
         return this.drive(run);
     }
 
-    private async drive(run: RunRow & { pendingTool?: PendingTool | null }, resume?: Resume): Promise<RunResult> {
+    private async drive(run: RunRow & { pendingTool?: PendingTool | null }, resume?: Resume, toolsEnabled = true): Promise<RunResult> {
         const { store, model, registry, policy } = this;
         const runId = run.id;
         const limits = this.limits(run.pendingTool?.limits);
@@ -82,7 +83,7 @@ export class HarnessRuntime {
         const executor = { journal, context, registry, policy, maxToolCalls: limits.maxToolCalls };
         const start = { step: run.step, toolCalls: run.tool_calls };
         const outcome = await agentLoop(start, {
-            model, registry, ...limits, ...journal,
+            model, registry, toolsEnabled, ...limits, ...journal,
             dispatch: (calls, position, approved) => dispatchBatch(executor, calls, position, approved),
         }, resume);
 
@@ -112,11 +113,11 @@ export class HarnessRuntime {
         };
     }
 
-    async approve(runId: string, decision: string): Promise<RunResult> {
+    async approve(runId: string, decision: string, expectedId?: string): Promise<RunResult> {
         const run = this.requireRun(runId);
         if (run.status !== RunStatus.WAITING_APPROVAL) throw new Error('没有待处理的审批');
         const [call, ...remaining] = pendingCalls(this.store.getMessages(run.session_id, runId));
-        const outcome = resolveApproval(this.store, this.registry, run, decision, call);
+        const outcome = resolveApproval(this.store, this.registry, run, decision, call, expectedId);
         if (outcome.kind !== 'approved') {
             const journal = runJournal(this.store, run);
             const code = outcome.kind === 'cancelled' ? outcome.code : 'INVALID_APPROVAL';

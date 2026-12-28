@@ -16,6 +16,7 @@ export * from './shared.ts';
 export * from './models/openai.ts';
 export * from './policy/engine.ts';
 export * from './agent/runtime.ts';
+export { activeApproval, PendingApprovalError } from './agent/pending.ts';
 export * from './storage/store.ts';
 export * from './tools/registry.ts';
 export { ToolAccessError, argsHash, stableJson, validateArgs } from './tools/validation.ts';
