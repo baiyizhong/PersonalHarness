@@ -63,7 +63,7 @@ async function fixture(t: TestContext, replies: object[] = []) {
 test('help and version do not create a database or a workspace', async t => {
     const { run, db, workspace } = await fixture(t);
     assert.match((await run([])).stdout, /ph run/);
-    assert.equal((await run(['--version'])).stdout.trim(), '0.2.4');
+    assert.equal((await run(['--version'])).stdout.trim(), '0.2.5');
     assert.equal(existsSync(db), false);
     assert.equal(existsSync(workspace), false);
     await assert.rejects(run(['run', 'demo']), /缺少 消息/);

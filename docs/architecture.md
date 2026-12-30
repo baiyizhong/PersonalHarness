@@ -1,4 +1,4 @@
-# PersonalHarness v0.2.4 架构
+# PersonalHarness v0.2.5 架构
 
 ## 调用关系
 
@@ -89,7 +89,7 @@ packages/
 
 可以单独运行 `node --test test/models.test.ts test/storage.test.ts`，检查协议往返、限流策略和数据库重开后的记录。测试使用临时目录，无需 API 密钥。
 
-[数据管理](data-v0.2.4.md) 由 CLI 选择工作区和存储位置，Core 负责 SQLite 快照、导入事务与读写。
+[数据管理](data-v0.2.4.md) 由 CLI 选择工作区和存储位置，Core 负责 SQLite 快照、导入事务与读写。[v0.2.5 会话存储](sessions-v0.2.5.md) 在 SQLite 提交消息后，通过 `storage/transcript.ts` 生成可重建的 JSONL。
 
 ## 核心契约
 

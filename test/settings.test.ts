@@ -33,3 +33,12 @@ test('config limits command output and file reads by bytes', async t => {
     writeFileSync(join(workspace, 'file'), '中文');
     await assert.rejects(read(), /超过 3 字节/);
 });
+
+test('storage switches support explicit false, environment and CLI precedence', () => {
+    const settings = resolveSettings({ storage: { autoJsonl: false, includeSessionTitle: true } },
+        { HARNESS_STORAGE_INCLUDE_TOOL_RESULTS: 'false', HARNESS_STORAGE_AUTO_JSONL: 'true' },
+        new Map([['storage.autoJsonl', 'false']]));
+    assert.deepEqual(settings.storage, { autoJsonl: false, includeSessionTitle: true, includeToolResults: false });
+    assert.throws(() => resolveSettings({ storage: { autoJsonl: 'false' } }, {}), /storage.autoJsonl/);
+    assert.throws(() => resolveSettings({}, { HARNESS_STORAGE_AUTO_JSONL: 'yes' }), /storage.autoJsonl/);
+});

@@ -26,7 +26,7 @@ export function exportSession(store: Store, paths: Paths, args: string[]) {
         ? messages.map(message => JSON.stringify({ version: 1, sessionId, message })).join('\n') + '\n'
         : markdown(sessionId, messages);
     mkdirSync(paths.exportsDir, { recursive: true, mode: 0o700 });
-    const name = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) + '-' + randomUUID();
+    const name = randomUUID();
     const file = path.join(paths.exportsDir, name + (format === 'jsonl' ? '.jsonl' : '.md'));
     writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
     return { sessionId, file, messages: messages.length };
@@ -63,9 +63,23 @@ export function importSession(store: Store, args: string[]) {
     if (!file || args.length > 2) throw new Error('用法 ph import <文件.jsonl> [新会话名]');
     const rows = readFileSync(file, 'utf8').trimEnd().split(/\r?\n/);
     let original: string | undefined;
+    let transcript = false;
+    try {
+        const header = JSON.parse(rows[0]!);
+        if (header?.type === 'session' && header.version === 2 && typeof header.id === 'string') {
+            original = header.id;
+            transcript = true;
+            rows.shift();
+        }
+    } catch { throw new Error('无效的 PersonalHarness JSONL 文件头'); }
+    if (!rows.length) throw new Error('没有可导入的消息');
     const messages = rows.map((line, index) => {
         try {
             const row: unknown = JSON.parse(line);
+            if (transcript) {
+                if (!object(row) || row.seq !== index + 1) throw new Error();
+                return parseMessage(row.message);
+            }
             if (!object(row) || row.version !== 1 || typeof row.sessionId !== 'string' || !row.sessionId.trim() ||
                 (original !== undefined && row.sessionId !== original)) throw new Error();
             original = row.sessionId;

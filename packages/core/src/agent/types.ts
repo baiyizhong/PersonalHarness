@@ -11,6 +11,7 @@ export const RunStatus = Object.freeze({
 export type RunStatus = typeof RunStatus[keyof typeof RunStatus];
 
 export interface Session {
+    alias: string;
     id: string;
     title: string | null;
     updatedAt: string;

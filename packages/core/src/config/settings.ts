@@ -1,5 +1,6 @@
 // Shared by the CLI loader and the low-level constructors. No filesystem or credentials here.
 export const defaults = {
+    storage: { autoJsonl: true, includeToolResults: true, includeSessionTitle: false },
     agent: { maxSteps: 8, maxToolCalls: 12, approvalTtlMs: 600_000 },
     model: { temperature: 0.2, timeoutMs: 120_000, maxRetries: 2 },
     tools: {
@@ -42,14 +43,20 @@ export function resolveSettings(
     const tools = section(source.tools, 'tools', result.tools);
     const unused = new Set(overrides.keys());
 
-    function load(name: string, target: Record<string, number>, value: unknown) {
+    function load(name: string, target: Record<string, number | boolean>, value: unknown) {
         const input = section(value, name, target);
         for (const key of Object.keys(target)) {
             const field = name + '.' + key;
             unused.delete(field);
             const variable = 'HARNESS_' + field.replaceAll('.', '_').replace(/[A-Z]/g, '_$&').toUpperCase();
             const external = overrides.get(field) ?? env[variable];
-            if (external !== undefined) {
+            if (typeof target[key] === 'boolean') {
+                const raw = external ?? input[key];
+                if (raw === undefined) continue;
+                if (typeof raw === 'boolean') target[key] = raw;
+                else if (external === 'true' || external === 'false') target[key] = external === 'true';
+                else throw new Error(field + ' 需要 true 或 false');
+            } else if (external !== undefined) {
                 target[key] = numeric(field, /^\d+(?:\.\d+)?$/.test(external) ? Number(external) : NaN);
             } else if (Object.hasOwn(input, key)) {
                 target[key] = numeric(field, input[key]);
@@ -57,6 +64,7 @@ export function resolveSettings(
         }
     }
 
+    load('storage', result.storage, source.storage);
     load('agent', result.agent, source.agent);
     load('model', result.model, source.model);
     load('tools.file', result.tools.file, tools.file);

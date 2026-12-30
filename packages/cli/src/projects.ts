@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
-    chmodSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync,
-    readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+    chmodSync, constants, copyFileSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync,
+    readdirSync, readFileSync, renameSync, unlinkSync, rmSync, writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { snapshot } from '@personal-harness/core';
@@ -63,7 +63,7 @@ export function locateProject(userDir: string, workspace: string, defaultWorkspa
     throw new Error('项目目录冲突，未打开数据库');
 }
 
-const subdirs = ['sessions', 'backups', 'memory'];
+const subdirs = ['sessions', 'exports', 'backups', 'memory'];
 
 async function checksum(file: string) {
     const hash = createHash('sha256');
@@ -118,5 +118,41 @@ export async function initializeProject(userDir: string, project: Project, sourc
         renameSync(staging, projectDir);
     } finally {
         rmSync(staging, { recursive: true, force: true });
+    }
+}
+
+// v0.2.4 exports ended in a random UUID. Keep that opaque suffix, including for copies
+// left in the earlier sessions/<project> tree. Never classify a v2 UUID transcript as an export.
+export async function migrateExports(userDir: string, id: string, projectDir: string) {
+    const dest = path.join(projectDir, 'exports');
+    if (!directory(dest)) mkdirSync(dest, { mode: 0o700 });
+    const folders = [path.join(projectDir, 'sessions')];
+    const legacy = path.join(userDir, 'sessions');
+    if (directory(legacy)) folders.push(path.join(legacy, id));
+    for (const dir of folders) {
+        if (!directory(dir)) continue;
+        for (const name of readdirSync(dir)) {
+            const match = /^[a-zA-Z0-9_-]{1,48}-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.(?:jsonl|md))$/.exec(name);
+            if (!match) continue;
+            const from = path.join(dir, name);
+            const to = path.join(dest, match[1]!);
+            if (!lstatSync(from).isFile()) throw new Error('旧导出必须是普通文件');
+            if (!existsSync(to)) {
+                const stage = mkdtempSync(path.join(dest, '.import-'));
+                try {
+                    const temp = path.join(stage, match[1]!);
+                    copyFileSync(from, temp, constants.COPYFILE_EXCL);
+                    chmodSync(temp, 0o600);
+                    if (await checksum(from) !== await checksum(temp)) throw new Error('旧导出校验失败');
+                    linkSync(temp, to);
+                } finally {
+                    rmSync(stage, { recursive: true, force: true });
+                }
+            }
+            if (!lstatSync(to).isFile() || await checksum(from) !== await checksum(to)) {
+                throw new Error('同一导出 ID 存在不同内容，原文件已保留');
+            }
+            unlinkSync(from);
+        }
     }
 }

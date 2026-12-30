@@ -1,4 +1,4 @@
-import { initializeProject, locateProject } from './projects.ts';
+import { initializeProject, locateProject, migrateExports } from './projects.ts';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -29,7 +29,8 @@ export function dataPaths(root: string, env = process.env, home = homedir()) {
         : existsSync(previous) ? previous : isDefault && existsSync(legacy) ? legacy : null;
     return {
         userDir, project, projectDir, name: metadata.name, workspace, dbFile, custom, migrationSource,
-        exportsDir: path.join(projectDir, 'sessions'),
+        sessionsDir: custom ? dbFile + '.sessions' : path.join(projectDir, 'sessions'),
+        exportsDir: path.join(projectDir, 'exports'),
         backupsDir: path.join(projectDir, 'backups'),
         memoryDir: path.join(projectDir, 'memory'),
     };
@@ -41,6 +42,7 @@ export async function prepareData(paths: Paths, needProject = false) {
     if (paths.custom && !needProject) return;
     const { project: id, projectDir, name, workspace } = paths;
     await initializeProject(paths.userDir, { id, name, workspace, projectDir }, paths.migrationSource);
+    await migrateExports(paths.userDir, id, projectDir);
 }
 
 export async function dataCommand(paths: Paths, args: string[]) {

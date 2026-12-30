@@ -13,7 +13,7 @@
   <a href="#数据与模型">模型配置</a>
 </p>
 
-> **v0.2.4** · [用户数据与迁移](docs/data-v0.2.4.md) · 用 `./ph data` 查看当前库，用 `./ph export memory` 导出会话。
+> **v0.2.5** · [自动保存会话与迁移](docs/sessions-v0.2.5.md) · 用 `./ph session info memory` 查看会话 UUID、JSONL 路径和同步进度。
 
 > **v0.2.3** · 用 [纯对话](#纯对话与会话记忆) 验证会话记忆，用 [会话名审批](#写入审批) 文件写入。
 
@@ -49,7 +49,7 @@ pnpm install --frozen-lockfile
 `demo` 是你取的**会话名**。沿用它，模型就能看到上一次得到的 `96`，继续算出 `32`。换个名字即可开始新对话。
 
 > [!TIP]
-> 同一个会话可以包含多次运行。用 `sessionId` 接续对话，用每次运行返回的 `runId` 审批写入或查看执行记录。
+> 同一个会话可以包含多次运行。用别名或 UUID 接续对话，用每次运行返回的 `runId` 审批写入或查看执行记录。
 
 ## 纯对话与会话记忆
 
@@ -103,6 +103,9 @@ pnpm install --frozen-lockfile
 | `./ph tools` | 查看工具参数和审批要求 | 否 |
 | `./ph projects` | 列出已初始化的项目 | 否 |
 | `./ph project info` 或 `./ph data` | 查看工作区、数据库、备份和归档路径 | 否 |
+| `./ph session info <会话>` | 查看 UUID、别名与同步进度 | 否 |
+| `./ph session rename <会话> <新别名>` | 改名，保留 UUID 和历史 | 否 |
+| `./ph session rebuild <会话>` | 从 SQLite 重建 JSONL | 否 |
 | `./ph export <sessionId>` | 导出 JSONL 会话 | 否 |
 | `./ph import <文件> [新会话名]` | 从 JSONL 恢复会话历史 | 否 |
 | `./ph sessions` | 列出最近会话 | 否 |
@@ -200,7 +203,9 @@ chmod 600 ~/.personalharness/config.json ~/.personalharness/auth.json
 
 ### 隔离不同项目
 
-每个工作区的数据集中在 `~/.personalharness/projects/<项目名>-<短 ID>/`。例如 `PersonalHarness-db1d2f1b/` 下面有 `project.json`、`harness.db`、`sessions/`、`backups/` 和预留的 `memory/`。首次访问时自动复制旧库和归档，原文件保留。升级前请先关闭旧版 CLI。
+每个工作区的数据集中在 `~/.personalharness/projects/<项目名>-<短 ID>/`。例如 `PersonalHarness-db1d2f1b/` 下面有 `project.json`、`harness.db`、`sessions/`、`exports/`、`backups/` 和预留的 `memory/`。升级前请先关闭旧版 CLI。
+
+SQLite 保存完整运行记录。`sessions/<UUID>.jsonl` 自动跟随会话更新，手动导出的独立副本放在 `exports/`。旧导出校验后移入新目录，同一导出有多份相同副本时只保留一份。**文件名隐藏会话名，文件正文仍是明文**。
 
 ```bash
 ./ph projects
@@ -219,7 +224,7 @@ chmod 600 ~/.personalharness/config.json ~/.personalharness/auth.json
 
 [Agent Loop](packages/core/src/agent/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/agent/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/policy/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
 
-**v0.2.4** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。连续交互式对话、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
+**v0.2.5** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。连续交互式对话、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
 
 | 命令 | 验证范围 |
 | --- | --- |

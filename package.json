@@ -1,6 +1,6 @@
 {
   "name": "personal-harness",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "PersonalHarness · Node.js 个人 Agent 运行时和命令行",
   "type": "module",
   "scripts": {

@@ -1,4 +1,5 @@
 import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { migrateSessions } from './sessions.ts';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -14,7 +15,7 @@ export function openDatabase(file: string) {
     }
     const db = new DatabaseSync(file);
     try {
-        db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+        db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
         db.exec(`
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY,
@@ -78,6 +79,12 @@ export function openDatabase(file: string) {
                 if (!names.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
             }
         }
+        migrateSessions(db);
+        db.exec(`CREATE TABLE IF NOT EXISTS jsonl_sync (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+            last_id INTEGER NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL,
+            mtime TEXT NOT NULL, policy TEXT NOT NULL
+        )`);
         return db;
     } catch (error) {
         db.close();

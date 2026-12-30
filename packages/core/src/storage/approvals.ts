@@ -39,9 +39,9 @@ export function getPendingApprovalForSession(db: DatabaseSync, sessionId: string
         SELECT a.id, a.run_id AS runId, a.tool_name AS toolName, a.args_json AS argsJson,
                a.expires_at AS expiresAt
         FROM approvals a JOIN runs r ON r.id = a.run_id
-        WHERE r.session_id = ? AND a.status = 'pending' AND r.status = 'waiting_approval'
+        WHERE r.session_id IN (SELECT id FROM sessions WHERE alias = ? OR id = ?) AND a.status = 'pending' AND r.status = 'waiting_approval'
         ORDER BY a.created_at DESC LIMIT 1
-    `).get(sessionId) as ApprovalPreview | undefined;
+    `).get(sessionId, sessionId) as ApprovalPreview | undefined;
     return row ? { ...row, args: JSON.parse(row.argsJson) as ToolArgs } : null;
 }
 
