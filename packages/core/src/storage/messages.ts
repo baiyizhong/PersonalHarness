@@ -30,3 +30,17 @@ export function getMessages(db: DatabaseSync, sessionId: string, runId?: string)
         toolArgs: row.toolArgsJson ? JSON.parse(row.toolArgsJson) : null,
     }));
 }
+
+export function importMessages(db: DatabaseSync, sessionId: string, messages: readonly Message[]) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+        if (db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId)) {
+            throw new Error('会话已存在，请指定新的会话名');
+        }
+        for (const message of messages) addMessage(db, { ...message, sessionId });
+        db.exec('COMMIT');
+    } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+    }
+}

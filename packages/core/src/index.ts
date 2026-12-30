@@ -18,6 +18,7 @@ export * from './policy/engine.ts';
 export * from './agent/runtime.ts';
 export { activeApproval, PendingApprovalError } from './agent/pending.ts';
 export * from './storage/store.ts';
+export { snapshot } from './storage/snapshot.ts';
 export * from './tools/registry.ts';
 export { ToolAccessError, argsHash, stableJson, validateArgs } from './tools/validation.ts';
 

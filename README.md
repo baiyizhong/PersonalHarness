@@ -13,6 +13,8 @@
   <a href="#数据与模型">模型配置</a>
 </p>
 
+> **v0.2.4** · [用户数据与迁移](docs/data-v0.2.4.md) · 用 `./ph data` 查看当前库，用 `./ph export memory` 导出会话。
+
 > **v0.2.3** · 用 [纯对话](#纯对话与会话记忆) 验证会话记忆，用 [会话名审批](#写入审批) 文件写入。
 
 > **v0.2.2 配置管理** · [运行参数与优先级](docs/config-v0.2.2.md) · 用 `./ph config` 查看当前值，试试 `./ph --set agent.maxSteps=4 config`。
@@ -99,6 +101,9 @@ pnpm install --frozen-lockfile
 | `./ph model` | 查看模型 ID 和接口来源 | 是 |
 | `./ph config` | 查看生效的运行参数，不显示密钥 | 否 |
 | `./ph tools` | 查看工具参数和审批要求 | 否 |
+| `./ph data` | 查看工作区、数据库、备份和归档路径 | 否 |
+| `./ph export <sessionId>` | 导出 JSONL 会话 | 否 |
+| `./ph import <文件> [新会话名]` | 从 JSONL 恢复会话历史 | 否 |
 | `./ph sessions` | 列出最近会话 | 否 |
 | `./ph history <sessionId>` | 查看会话消息 | 否 |
 | `./ph pending <sessionId>` | 查看最近一笔待审批操作 | 否 |
@@ -194,15 +199,17 @@ chmod 600 ~/.personalharness/config.json ~/.personalharness/auth.json
 
 ### 隔离不同项目
 
-默认数据库是仓库下的 `data/harness.db`，兼容 Node v0.1 数据。**只切换工作区仍会共享同名会话。** 建议每个项目使用独立的数据库，并把数据库放在工作区之外。
+默认数据库位于 `~/.personalharness/data/<项目 ID>/harness.db`，每个工作区独立保存会话。旧版仓库内的 `data/harness.db` 在原默认工作区首次访问时自动复制，保留原库。请先关闭旧版 CLI。
 
 ```bash
-export HARNESS_WORKSPACE="$HOME/Projects/example"
-export HARNESS_DB="$HOME/.personalharness/example.db"
-./ph run example "列出工作区文件"
+./ph data
+./ph data backup
+./ph export memory --format markdown
 ```
 
-默认工作区不会随终端目录切换。v0.2 新建的审批会检查工作区路径，旧版审批请在原工作区处理。SQLite 以明文保存消息、工具参数、输出和事件。
+默认工作区仍是仓库中的 `workspace/`。用 `HARNESS_WORKSPACE` 指定其他项目。显式设置 `HARNESS_DB` 会跳过自动迁移和工作区隔离。SQLite 和导出文件均为明文，请勿公开分享含敏感数据的文件。
+
+详见[旧库迁移、JSONL 导入与备份恢复](docs/data-v0.2.4.md)。
 
 ## 开发与验证
 
@@ -210,7 +217,7 @@ export HARNESS_DB="$HOME/.personalharness/example.db"
 
 [Agent Loop](packages/core/src/agent/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/agent/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/policy/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
 
-**v0.2.3** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。连续交互式对话、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
+**v0.2.4** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。连续交互式对话、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
 
 | 命令 | 验证范围 |
 | --- | --- |

@@ -1,5 +1,5 @@
 import type { EventType, EventPayloads } from '../agent/events.ts';
-import type { NewMessage } from '../agent/types.ts';
+import type { Message, NewMessage } from '../agent/types.ts';
 import type { Resolution } from '../policy/types.ts';
 import { openDatabase } from './database.ts';
 import type { NewRun, RunPatch } from './runs.ts';
@@ -43,6 +43,10 @@ export class Store {
 
     addMessage(message: NewMessage) {
         return messages.addMessage(this.db, message);
+    }
+
+    importMessages(sessionId: string, history: readonly Message[]) {
+        return messages.importMessages(this.db, sessionId, history);
     }
 
     getMessages(sessionId: string, runId?: string) {

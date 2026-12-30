@@ -1,9 +1,17 @@
-import { mkdirSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export function openDatabase(file: string) {
-    mkdirSync(path.dirname(file), { recursive: true });
+    if (file !== ':memory:' && file !== '') {
+        mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+        // SQLite inherits the mode of an existing file, including for its WAL sidecars.
+        try {
+            closeSync(openSync(file, 'wx', 0o600));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+    }
     const db = new DatabaseSync(file);
     try {
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');

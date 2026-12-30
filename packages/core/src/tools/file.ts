@@ -10,9 +10,8 @@ export function safePath(workspace: string, requestedPath: unknown) {
         throw new ToolAccessError('路径越出工作区');
     }
     // A workspace can contain the user's home directory, including our own credentials.
-    if (path.basename(path.dirname(target)).toLowerCase() === '.personalharness' &&
-        ['auth.json', 'config.json'].includes(path.basename(target).toLowerCase())) {
-        throw new ToolAccessError('禁止通过工作区工具访问 PersonalHarness 配置或凭据');
+    if (target.split(path.sep).some(part => part.toLowerCase() === '.personalharness')) {
+        throw new ToolAccessError('禁止通过工作区工具访问 PersonalHarness 的私有目录');
     }
     // path.resolve 不解析符号链接，读写前逐级检查路径。
     let current = workspace;

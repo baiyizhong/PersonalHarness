@@ -1,4 +1,4 @@
-# PersonalHarness v0.2.3 架构
+# PersonalHarness v0.2.4 架构
 
 ## 调用关系
 
@@ -22,6 +22,8 @@ ph → CLI → createHarness → HarnessRuntime
 ```text
 packages/
 ├── cli/src/
+│   ├── data.ts                   用户目录、工作区标识与迁移入口
+│   ├── archive.ts                JSONL 导入与会话导出
 │   ├── approval.ts               会话名查找、摘要与终端确认
 │   └── main.ts
 └── core/src/
@@ -58,6 +60,7 @@ packages/
     │   └── command.ts
     ├── storage/
     │   ├── store.ts              公开接口与连接生命周期
+    │   ├── snapshot.ts           SQLite 快照校验与发布
     │   ├── database.ts           SQLite 初始化及兼容迁移
     │   ├── sessions.ts           会话列表与更新时间
     │   ├── runs.ts               运行状态与待审批进度
@@ -84,6 +87,8 @@ packages/
 [Store](../packages/core/src/storage/store.ts) 为所有查询模块提供同一条 SQLite 连接。[database.ts](../packages/core/src/storage/database.ts) 打开数据库并补齐旧库缺失的列。[approvals.ts](../packages/core/src/storage/approvals.ts) 只允许更新仍处于 pending 的审批记录。[runs.ts](../packages/core/src/storage/runs.ts) 保存运行进度。审批是否过期、参数是否匹配由 [policy/approval.ts](../packages/core/src/policy/approval.ts) 判断。
 
 可以单独运行 `node --test test/models.test.ts test/storage.test.ts`，检查协议往返、限流策略和数据库重开后的记录。测试使用临时目录，无需 API 密钥。
+
+[数据管理](data-v0.2.4.md) 由 CLI 选择工作区和存储位置，Core 负责 SQLite 快照、导入事务与读写。
 
 ## 核心契约
 

@@ -1,13 +1,21 @@
 import path from 'node:path';
+import { dataPaths, dataCommand, prepareData } from './data.ts';
+import { exportSession, importSession } from './archive.ts';
 import { handleApproval, summary } from './approval.ts';
 import { activeApproval, PendingApprovalError, createHarness, loadConfig, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
 import pkg from '../package.json' with { type: 'json' };
 
-// Preserve v0.1 defaults even when ph is invoked from a different directory.
+// The old installation root identifies the original workspace and its legacy database.
 const root = path.resolve(import.meta.dirname, '../../..');
 const help = `PersonalHarness ${pkg.version}
 
 用法
+  ph data                             查看工作区、数据库和归档路径
+  ph data migrate                     提前迁移旧库，保留原文件
+  ph data backup [文件]               备份当前数据库
+  ph data restore <备份> [新库]       恢复到不存在的数据库
+  ph export <sessionId> [--format jsonl|markdown]  导出会话
+  ph import <文件.jsonl> [新会话名]   导入会话历史
   ph config                           查看生效的运行参数，不含凭据
   ph [--set key=value] run ...        临时覆盖参数，可重复指定
   ph model                            查看当前模型和接口域名
@@ -48,13 +56,17 @@ async function execute(args: string[]) {
     const config = () => loadConfig(process.env, undefined, overrides);
     if (command === 'config') return config().settings;
     if (command === 'model') return describeModel(config().provider());
-    const dbFile = process.env.HARNESS_DB || path.join(root, 'data', 'harness.db');
-    const workspace = process.env.HARNESS_WORKSPACE || path.join(root, 'workspace');
+    const paths = dataPaths(root);
+    const { dbFile, workspace } = paths;
+    if (command === 'data') return dataCommand(paths, args.slice(1));
     if (command === 'tools') return new ToolRegistry(workspace, config().settings.tools).list();
     if (command === 'run' || command === 'chat' || command === 'approve') {
         const target = required(id, command === 'approve' ? 'sessionId 或 runId' : 'sessionId');
         const input = command === 'approve' ? undefined : required(args.slice(2).join(' '), '消息');
-        const app = createHarness({ dbFile, workspace, config: config() });
+        const profile = config();
+        const model = profile.provider();
+        await prepareData(paths);
+        const app = createHarness({ dbFile, workspace, config: profile, model });
         try {
             const result = input === undefined
                 ? await handleApproval(app.store, app.runtime, args.slice(1))
@@ -73,9 +85,15 @@ async function execute(args: string[]) {
     }
 
     if (overrides.size) throw new Error('该命令不支持 --set');
+    if (!command || !['export', 'import', 'sessions', 'history', 'events', 'pending'].includes(command)) {
+        throw new Error('未知命令 ' + command + '，请运行 ph --help');
+    }
+    await prepareData(paths);
     const store = new Store(dbFile);
     try {
         switch (command) {
+            case 'export': return exportSession(store, paths, args.slice(1));
+            case 'import': return importSession(store, args.slice(1));
             case 'sessions': {
                 const sessions = store.sessions();
                 for (const session of sessions) {
