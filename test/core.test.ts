@@ -258,7 +258,7 @@ test('workspace tools reject nested PersonalHarness credentials and configuratio
     const { workspace } = fixture(t);
     const registry = new ToolRegistry(workspace);
     const ctx = { workspace, runId: 'test', sessionId: 'test' };
-    for (const name of ['auth.json', 'config.json']) {
+    for (const name of ['auth.json', 'config.json', 'data/project/harness.db', 'sessions/project/demo.jsonl', 'backups/project/1.db']) {
         const target = path.join('user', '.personalharness', name);
         await assert.rejects(registry.get('workspace.read')!.execute({ path: target }, ctx), /禁止/);
         await assert.rejects(registry.get('workspace.write')!.execute({ path: target, content: 'no' }, ctx), /禁止/);

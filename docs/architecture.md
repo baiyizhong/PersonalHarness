@@ -1,4 +1,4 @@
-# PersonalHarness v0.2.2 架构
+# PersonalHarness v0.2.5 架构
 
 ## 调用关系
 
@@ -21,7 +21,12 @@ ph → CLI → createHarness → HarnessRuntime
 
 ```text
 packages/
-├── cli/src/main.ts
+├── cli/src/
+│   ├── data.ts                   路径选择与迁移入口
+│   ├── projects.ts               项目标识、元数据、目录迁移
+│   ├── archive.ts                JSONL 导入与会话导出
+│   ├── approval.ts               会话名查找、摘要与终端确认
+│   └── main.ts
 └── core/src/
     ├── index.ts                  软件包公开入口与对象装配
     ├── agent/                    运行生命周期、循环、工具调度、消息配对
@@ -29,6 +34,7 @@ packages/
     │   ├── loop.ts
     │   ├── executor.ts
     │   ├── messages.ts
+    │   ├── pending.ts            检查待审批项与清理过期批次
     │   ├── journal.ts
     │   ├── events.ts
     │   └── types.ts
@@ -55,6 +61,7 @@ packages/
     │   └── command.ts
     ├── storage/
     │   ├── store.ts              公开接口与连接生命周期
+    │   ├── snapshot.ts           SQLite 快照校验与发布
     │   ├── database.ts           SQLite 初始化及兼容迁移
     │   ├── sessions.ts           会话列表与更新时间
     │   ├── runs.ts               运行状态与待审批进度
@@ -81,6 +88,8 @@ packages/
 [Store](../packages/core/src/storage/store.ts) 为所有查询模块提供同一条 SQLite 连接。[database.ts](../packages/core/src/storage/database.ts) 打开数据库并补齐旧库缺失的列。[approvals.ts](../packages/core/src/storage/approvals.ts) 只允许更新仍处于 pending 的审批记录。[runs.ts](../packages/core/src/storage/runs.ts) 保存运行进度。审批是否过期、参数是否匹配由 [policy/approval.ts](../packages/core/src/policy/approval.ts) 判断。
 
 可以单独运行 `node --test test/models.test.ts test/storage.test.ts`，检查协议往返、限流策略和数据库重开后的记录。测试使用临时目录，无需 API 密钥。
+
+[数据管理](data-v0.2.4.md) 由 CLI 选择工作区和存储位置，Core 负责 SQLite 快照、导入事务与读写。[v0.2.5 会话存储](sessions-v0.2.5.md) 在 SQLite 提交消息后，通过 `storage/transcript.ts` 生成可重建的 JSONL。
 
 ## 核心契约
 
@@ -139,6 +148,10 @@ try {
 [执行器测试](../test/executor.test.ts) 可以脱离数据库检查这段顺序。执行工具时抛出的错误可以转为工具结果。保存结果时抛出的错误会向调用方传播并中止批次，因为工具可能已经产生实际写入，此时自动重试有重复写入的风险。
 
 ## 审批与续跑
+
+[CLI](../packages/cli/src/approval.ts) 先查出当前审批，交互时保留其 ID。提交决定时核心会复核审批 ID，避免在用户阅读参数期间把决定用于同一运行的下一笔写入。使用会话名直接批准时会处理命令启动时查到的当前申请，切勿循环自动批准。
+
+[待审批检查](../packages/core/src/agent/pending.ts) 在新输入入库前收尾过期批次，记录 `EXPIRED` 和后续的 `SKIPPED`。查询 `pending` 和 `sessions` 也触发此操作，无需后台定时器。有效审批继续阻止新输入。纯对话使用 `runtime.run(sessionId, input, { tools: false })`，仅作用于本次调用，不会持久改变会话策略。
 
 [审批模块](../packages/core/src/policy/approval.ts) 记录待审批工具、工作区、调用 ID 和参数摘要。同一会话有待审批任务时，先用 `ph pending` 核对，再用 `ph approve` 处理。批准只针对当前调用。每次遇到新的写入都需要重新核对。拒绝和过期进入 `cancelled`，不会主动向模型重试。
 

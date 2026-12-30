@@ -63,7 +63,7 @@ async function fixture(t: TestContext, replies: object[] = []) {
 test('help and version do not create a database or a workspace', async t => {
     const { run, db, workspace } = await fixture(t);
     assert.match((await run([])).stdout, /ph run/);
-    assert.equal((await run(['--version'])).stdout.trim(), '0.2.2');
+    assert.equal((await run(['--version'])).stdout.trim(), '0.2.5');
     assert.equal(existsSync(db), false);
     assert.equal(existsSync(workspace), false);
     await assert.rejects(run(['run', 'demo']), /缺少 消息/);
@@ -267,4 +267,73 @@ test('config preserves a tool budget across approval and skips the batch tail', 
     assert.equal(requests[1]?.tools, undefined);
     assert.equal(readFileSync(path.join(workspace, 'one'), 'utf8'), '1');
     assert.ok(!existsSync(path.join(workspace, 'two')));
+});
+
+test('session approval shows a bounded preview, keeps JSON details and accepts deny by session', async t => {
+    const content = '开头\n' + '中'.repeat(120) + '尾部';
+    const { cli, run, requests, workspace } = await fixture(t, [
+        call('w', 'workspace.write', { path: 'user_profile.md', content }),
+    ]);
+    const waiting = await cli<RunResult>(['run', 'memory', '写入档案']);
+    assert.match(waiting.message!, /user_profile.md/);
+    assert.match(waiting.message!, /已截断/);
+    assert.doesNotMatch(waiting.message!, /尾部/);
+    await assert.rejects(run(['run', 'memory', '继续']), (error: Error & { stderr?: string }) => {
+        assert.match(error.stderr!, /workspace.write/);
+        assert.match(error.stderr!, /ph approve memory deny/);
+        assert.match(error.stderr!, /user_profile.md/);
+        return true;
+    });
+    await assert.rejects(run(['approve', 'memory']), /非交互终端/);
+    const preview = await cli<{ args: { content: string } }>(['pending', 'memory']);
+    assert.equal(preview.args.content, content);
+    assert.equal((await cli<RunResult>(['approve', 'memory', 'deny'])).status, 'cancelled');
+    assert.equal(requests.length, 1);
+    assert.equal(existsSync(path.join(workspace, 'user_profile.md')), false);
+});
+
+test('session approval preserves run id and supports session IDs starting with run_', async t => {
+    const { cli, workspace } = await fixture(t, [
+        call('w', 'workspace.write', { path: 'note', content: 'ok' }), { content: 'done' },
+    ]);
+    const waiting = await cli<RunResult>(['run', 'run_notes', '写入']);
+    const result = await cli<RunResult>(['approve', '--session', 'run_notes', 'approve']);
+    assert.equal(result.runId, waiting.runId);
+    assert.equal(result.status, 'succeeded');
+    assert.equal(readFileSync(path.join(workspace, 'note'), 'utf8'), 'ok');
+});
+
+test('expired pending query works without a key and closes the call just once', async t => {
+    const { cli, env } = await fixture(t, [call('w', 'workspace.write', { path: 'file', content: 'abc' })]);
+    const waiting = await cli<RunResult>(['--set', 'agent.approvalTtlMs=1', 'run', 'expired', 'write']);
+    delete env.LLM_API_KEY;
+    assert.equal(await cli(['pending', 'expired']), null);
+    assert.equal(await cli(['pending', 'expired']), null);
+    const sessions = await cli<Session[]>(['sessions']);
+    assert.equal(sessions[0]?.pending, 0);
+    const events = await cli<HarnessEvent[]>(['events', waiting.runId]);
+    assert.equal(events.filter(e => e.type === 'APPROVAL_RESOLVED' && e.payload.decision === 'expired').length, 1);
+    const results = (await cli<Message[]>(['history', 'expired'])).filter(m => m.role === 'tool');
+    assert.equal(results.length, 1);
+    assert.equal(JSON.parse(results[0]!.content).code, 'EXPIRED');
+});
+
+test('chat uses session history without tools, rejects unsolicited writes and leaves run tools available', async t => {
+    const { cli, requests, workspace } = await fixture(t, [
+        { content: '已记住' }, { content: '小周' }, call('w', 'workspace.write', { path: 'profile', content: 'x' }),
+        { content: 'ok' },
+    ]);
+    await cli(['run', 'memory', '请记住我叫小周']);
+    assert.match(requests[0]!.messages[0]!.content, /当前会话历史/);
+    const answer = await cli<RunResult>(['chat', 'memory', '我叫什么名字']);
+    assert.equal(answer.answer, '小周');
+    assert.ok(requests[1]!.messages.some(m => m.content === '请记住我叫小周'));
+    assert.equal(requests[1]!.tools, undefined);
+    const blocked = await cli<RunResult>(['chat', 'memory', '记住我的偏好']);
+    assert.equal(blocked.status, 'incomplete');
+    assert.equal(blocked.toolCalls, 0);
+    assert.equal(await cli(['pending', 'memory']), null);
+    assert.ok(!existsSync(path.join(workspace, 'profile')));
+    await cli(['run', 'memory', '继续']);
+    assert.ok(requests[3]!.tools?.length);
 });

@@ -1,18 +1,35 @@
 import path from 'node:path';
-import { createHarness, loadConfig, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
+import { listProjects } from './projects.ts';
+import { dataPaths, dataCommand, prepareData } from './data.ts';
+import { exportSession, importSession } from './archive.ts';
+import { handleApproval, summary } from './approval.ts';
+import { activeApproval, PendingApprovalError, createHarness, loadConfig, describeModel, errorMessage, Store, ToolRegistry } from '@personal-harness/core';
 import pkg from '../package.json' with { type: 'json' };
 
-// Preserve v0.1 defaults even when ph is invoked from a different directory.
+// The old installation root identifies the original workspace and its legacy database.
 const root = path.resolve(import.meta.dirname, '../../..');
 const help = `PersonalHarness ${pkg.version}
 
 用法
+  ph projects                         列出已初始化的项目与路径
+  ph project info                     查看当前项目和完整 ID
+  ph data                             查看工作区、数据库和归档路径
+  ph data migrate                     提前迁移旧库，保留原文件
+  ph data backup [文件]               备份当前数据库
+  ph data restore <备份> [新库]       恢复到不存在的数据库
+  ph export <sessionId> [--format jsonl|markdown]  导出会话
+  ph import <文件.jsonl> [新会话名]   导入会话历史
   ph config                           查看生效的运行参数，不含凭据
   ph [--set key=value] run ...        临时覆盖参数，可重复指定
   ph model                            查看当前模型和接口域名
   ph tools                            列出工具及审批要求
   ph run <sessionId> "消息"           在指定会话中运行
-  ph approve <runId> approve|deny     批准或拒绝一次工具调用
+  ph chat <sessionId> "消息"          纯对话，不执行工具
+  ph approve <sessionId|runId> [approve|deny]  不带决定时交互确认
+  ph approve --session <sessionId> [approve|deny]  显式按会话处理
+  ph session info <会话>              查看 UUID、别名和同步进度
+  ph session rename <会话> <新别名>   重命名会话，保留 UUID
+  ph session rebuild <会话>           用数据库重建指定 JSONL
   ph sessions                         列出最近会话
   ph history <sessionId>              查看会话历史
   ph pending <sessionId>              查看最近一笔待审批操作
@@ -23,6 +40,7 @@ const help = `PersonalHarness ${pkg.version}
   ph run demo "计算 12*8"
   ph run demo "写入 hello.txt 内容为你好"
   ph pending demo
+  ph approve demo
 
 HARNESS_WORKSPACE 指定工作区，HARNESS_DB 指定 SQLite 文件。`;
 
@@ -40,32 +58,74 @@ async function execute(args: string[]) {
         overrides.set(pair.slice(0, split), pair.slice(split + 1));
         args = args.slice(2);
     }
-    const [command, id, decision] = args;
+    const [command, id] = args;
     const config = () => loadConfig(process.env, undefined, overrides);
     if (command === 'config') return config().settings;
     if (command === 'model') return describeModel(config().provider());
-    const dbFile = process.env.HARNESS_DB || path.join(root, 'data', 'harness.db');
-    const workspace = process.env.HARNESS_WORKSPACE || path.join(root, 'workspace');
+    const paths = dataPaths(root);
+    const { dbFile, workspace } = paths;
+    if (command === 'projects') return listProjects(paths.userDir);
+    if (command === 'project' && id === 'info') return paths;
+    const sessionsDir = dbFile === ':memory:' ? undefined : paths.sessionsDir;
+    const openStore = () => new Store(dbFile, sessionsDir
+        ? { ...config().settings.storage, directory: sessionsDir } : undefined);
+    if (command === 'data') {
+        const result = await dataCommand(paths, args.slice(1));
+        if (id === 'migrate' || (id === 'restore' && !args[3])) openStore().close();
+        return result;
+    }
     if (command === 'tools') return new ToolRegistry(workspace, config().settings.tools).list();
-    if (command === 'run' || command === 'approve') {
-        const target = required(id, command === 'run' ? 'sessionId' : 'runId');
-        const input = command === 'run' ? required(args.slice(2).join(' '), '消息') : required(decision, 'approve 或 deny');
-        const app = createHarness({ dbFile, workspace, config: config() });
+    if (command === 'run' || command === 'chat' || command === 'approve') {
+        const target = required(id, command === 'approve' ? 'sessionId 或 runId' : 'sessionId');
+        const input = command === 'approve' ? undefined : required(args.slice(2).join(' '), '消息');
+        const profile = config();
+        const model = profile.provider();
+        await prepareData(paths);
+        const app = createHarness({ dbFile, workspace, config: profile, model, sessionsDir });
         try {
-            return command === 'run' ? await app.runtime.run(target, input) : await app.runtime.approve(target, input);
+            const result = input === undefined
+                ? await handleApproval(app.store, app.runtime, args.slice(1))
+                : await app.runtime.run(target, input, { tools: command !== 'chat' });
+            if (result.status === 'waiting_approval') {
+                const pending = app.store.getPendingApproval(result.runId);
+                if (pending) {
+                    result.message = summary(result.sessionId, pending);
+                    if (process.stderr.isTTY) console.error(result.message);
+                }
+            }
+            return result;
         } finally {
             app.close();
         }
     }
 
-    if (overrides.size) throw new Error('该命令不支持 --set');
-    const store = new Store(dbFile);
+    if (overrides.size && command !== 'session' && [...overrides.keys()].some(key => !key.startsWith('storage.'))) throw new Error('该命令不支持 --set');
+    if (!command || !['export', 'import', 'session', 'sessions', 'history', 'events', 'pending'].includes(command)) {
+        throw new Error('未知命令 ' + command + '，请运行 ph --help');
+    }
+    await prepareData(paths, command === 'export');
+    const store = openStore();
     try {
         switch (command) {
-            case 'sessions': return store.sessions();
+            case 'session': {
+                const key = required(args[2], '会话名或 UUID');
+                if (id === 'info' && args.length === 3) return store.sessionInfo(key);
+                if (id === 'rename' && args.length === 4) return store.renameSession(key, required(args[3], '新别名'));
+                if (id === 'rebuild' && args.length === 3) return store.rebuildSession(key);
+                throw new Error('用法 ph session info|rebuild <会话> 或 ph session rename <会话> <新别名>');
+            }
+            case 'export': return exportSession(store, paths, args.slice(1));
+            case 'import': return importSession(store, args.slice(1));
+            case 'sessions': {
+                const sessions = store.sessions();
+                for (const session of sessions) {
+                    if (session.pending && !activeApproval(store, session.id)) session.pending = 0;
+                }
+                return sessions;
+            }
             case 'history': return store.getMessages(required(id, 'sessionId'));
             case 'events': return store.getEvents(required(id, 'runId'));
-            case 'pending': return store.getPendingApprovalForSession(required(id, 'sessionId'));
+            case 'pending': return activeApproval(store, required(id, 'sessionId'));
             default: throw new Error(`未知命令 ${command}，请运行 ph --help`);
         }
     } finally {
@@ -85,7 +145,7 @@ export async function main(args: string[]): Promise<void> {
     try {
         console.log(JSON.stringify(await execute(args), null, 2));
     } catch (error) {
-        console.error(errorMessage(error));
+        console.error(error instanceof PendingApprovalError ? summary(error.sessionId, error.approval) : errorMessage(error));
         process.exitCode = 1;
     }
 }

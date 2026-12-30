@@ -102,7 +102,7 @@ test('02 pair: expired or denied approval closes the whole batch without running
     ] as const) {
         const instance = new HarnessRuntime({ ...runtime, approvalTtlMs: ttl });
         const run = await instance.run(id, 'write');
-        await assert.rejects(instance.run(id, 'too early'), /待审批/);
+        if (ttl > 0) await assert.rejects(instance.run(id, 'too early'), /待审批/);
         const done = await instance.approve(run.runId, action);
         assert.equal(done.status, 'cancelled');
         assert.equal(store.getRun(run.runId)?.pendingTool, null);
@@ -271,4 +271,30 @@ test('walkthrough: 从读错文件到审批续跑，再到预算收尾', async t
             case 'RUN_FINISHED': t.diagnostic(event.payload.status + '，' + event.payload.reason + '。' + end.answer); break;
         }
     }
+});
+
+test('a new turn closes expired approval and tail before sending the next user message', async t => {
+    let turns = 0;
+    const { runtime, store, workspace } = setup(t, async messages => {
+        if (++turns === 1) return batch(write('a', 'a'), write('b', 'b'));
+        assert.deepEqual(messages.slice(-3).map(m => m.role), ['tool', 'tool', 'user']);
+        assert.deepEqual(messages.slice(-3, -1).map(m => JSON.parse(m.content).code), ['EXPIRED', 'SKIPPED']);
+        return final('ok');
+    });
+    const app = new HarnessRuntime({ ...runtime, approvalTtlMs: -1 });
+    const first = await app.run('session', 'write');
+    const next = await app.run('session', 'continue');
+    assert.equal(store.getRun(first.runId)?.status, 'cancelled');
+    assert.equal(next.status, 'succeeded');
+    assert.ok(!existsSync(join(workspace, 'a')) && !existsSync(join(workspace, 'b')));
+});
+
+test('interactive approval cannot authorize a later write in the same run', async t => {
+    const { runtime, workspace } = setup(t, async () => batch(write('a', 'a'), write('b', 'b')));
+    const first = await runtime.run('session', 'write');
+    const second = await runtime.approve(first.runId, 'approve', first.approvalId);
+    assert.equal(second.status, 'waiting_approval');
+    await assert.rejects(runtime.approve(first.runId, 'approve', first.approvalId), /审批已变化/);
+    assert.ok(!existsSync(join(workspace, 'b')));
+    assert.equal((await runtime.approve(second.runId, 'deny', second.approvalId)).status, 'cancelled');
 });

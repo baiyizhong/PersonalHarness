@@ -16,19 +16,22 @@ export * from './shared.ts';
 export * from './models/openai.ts';
 export * from './policy/engine.ts';
 export * from './agent/runtime.ts';
+export { activeApproval, PendingApprovalError } from './agent/pending.ts';
 export * from './storage/store.ts';
+export { snapshot } from './storage/snapshot.ts';
 export * from './tools/registry.ts';
 export { ToolAccessError, argsHash, stableJson, validateArgs } from './tools/validation.ts';
 
 export interface HarnessOptions extends Pick<RuntimeOptions, 'policy' | 'maxSteps' | 'maxToolCalls' | 'approvalTtlMs'> {
     dbFile: string;
+    sessionsDir?: string;
     workspace: string;
     model?: Provider;
     config?: ReturnType<typeof loadConfig>;
 }
 
 /** Each caller owns its SQLite connection and closes it after the last command. */
-export function createHarness({ dbFile, workspace, model, config, ...options }: HarnessOptions) {
+export function createHarness({ dbFile, workspace, model, config, sessionsDir, ...options }: HarnessOptions) {
     // Explicitly injected providers stay isolated from the user's profile.
     if (!model) {
         config ??= loadConfig();
@@ -36,7 +39,7 @@ export function createHarness({ dbFile, workspace, model, config, ...options }: 
     }
     const settings = config?.settings ?? defaults;
     const registry = new ToolRegistry(workspace, settings.tools);
-    const store = new Store(dbFile);
+    const store = new Store(dbFile, sessionsDir ? { ...settings.storage, directory: sessionsDir } : undefined);
     const runtime = new HarnessRuntime({
         store, model, registry, policy: options.policy,
         maxSteps: options.maxSteps ?? settings.agent.maxSteps,

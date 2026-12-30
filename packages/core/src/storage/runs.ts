@@ -40,11 +40,11 @@ export interface RunRow {
 export type RunPatch = Partial<Pick<RunRow, 'status' | 'step' | 'tool_calls' | 'pending_tool_json' | 'error'>>;
 
 export function createRun(db: DatabaseSync, run: NewRun) {
-    ensureSession(db, run.sessionId);
+    const sessionId = ensureSession(db, run.sessionId);
     db.prepare(`
         INSERT INTO runs(id, session_id, input, status, step, tool_calls, pending_tool_json, error, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(run.id, run.sessionId, run.input, run.status, run.step ?? 0, run.toolCalls ?? 0,
+    `).run(run.id, sessionId, run.input, run.status, run.step ?? 0, run.toolCalls ?? 0,
         run.pendingTool ? JSON.stringify(run.pendingTool) : null, run.error ?? null, run.createdAt, run.createdAt);
 }
 
@@ -68,6 +68,7 @@ export function getRun(db: DatabaseSync, id: string) {
     if (!row) return null;
     return {
         ...row,
+        session_id: String(db.prepare('SELECT alias FROM sessions WHERE id = ?').get(row.session_id)?.alias ?? row.session_id),
         pendingTool: row.pending_tool_json ? JSON.parse(row.pending_tool_json) as PendingTool : null,
     };
 }
