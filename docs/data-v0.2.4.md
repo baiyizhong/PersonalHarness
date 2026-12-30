@@ -1,17 +1,23 @@
 # v0.2.4 · 数据目录、会话迁移与备份
 
-先运行 `./ph data`。这是只读命令，不需要密钥。查看 `workspace` 和 `dbFile` 可以确认下一次运行会使用哪个工作区和数据库。`migrationSource` 非空时，说明当前工作区仍有待迁移的旧库。
+用 `./ph projects` 列出已初始化的项目，用 `./ph project info` 或 `./ph data` 查看当前项目的工作区、数据库、会话归档和备份路径。这三个查询命令不写入数据，也不需要模型密钥。`migrationSource` 非空表示还有待迁移的数据库。
 
 ```text
 ~/.personalharness/
 ├── config.json
 ├── auth.json
-├── data/<项目 ID>/harness.db
-├── sessions/<项目 ID>/         按需生成 JSONL 或 Markdown
-└── backups/<项目 ID>/          按需生成 SQLite 快照
+└── projects/
+    └── PersonalHarness-db1d2f1b/
+        ├── project.json          项目名、完整 ID、工作区绝对路径
+        ├── harness.db            SQLite 会话、运行、审批及事件
+        ├── sessions/             按需导出的 JSONL 和 Markdown
+        ├── backups/              手动创建的 SQLite 快照
+        └── memory/               预留目录，尚未启用长期记忆
 ```
 
-项目 ID 由工作区规范化绝对路径的 SHA-256 前 24 个十六进制字符生成。路径中的符号链接会解析到真实目录。切换终端当前目录不会自动改变默认工作区，默认仍使用安装目录下的 `workspace/`。移动项目或换机器后，路径变化会得到新的项目 ID。
+默认工作区仍为安装目录下的 `workspace/`，项目名取安装目录名。自定义工作区的项目名取工作区最后一级目录名。项目 ID 沿用工作区规范化绝对路径的 SHA-256 前 24 个十六进制字符。目录名只展示前 8 位，读取时核对元数据里的完整 ID 和路径。两个同名项目出现短 ID 冲突时使用完整 ID 区分。
+
+工作区路径中的符号链接会解析到真实目录。切换终端当前目录不会改变默认工作区。移动项目或换机器后，路径变化会得到新的项目 ID。请用备份恢复或会话导入迁移数据，避免直接修改 `project.json`。
 
 ## 从旧版升级
 
@@ -19,9 +25,11 @@
 2. 运行 `./ph data migrate` 提前迁移，或在下一次需要数据库时自动迁移。
 3. 用 `./ph sessions` 和 `./ph history memory` 确认数据。再次运行 `./ph data` 时，`migrationSource` 应为 `null`。
 
-旧的 `data/harness.db` 只复制到原默认工作区。早期共用旧库的多个项目缺少可靠的归属信息，迁移会完整保留这些历史，无法自动拆分。可手动导出单个会话，再导入对应工作区。原文件保留在仓库内，后续写入只进入新库。请妥善保管原文件，避免旧版和新版同时写入两份历史。
+迁移优先使用 `~/.personalharness/data/<完整 ID>/harness.db`。找不到时，只有原默认工作区才会尝试仓库内的 `data/harness.db`。同一 ID 下旧的 `sessions/`、`backups/` 和 `memory/` 文件也会复制到新项目目录。其他工作区在各自首次访问时迁移。
 
-显式指定 `HARNESS_DB` 会直接使用该文件，跳过默认隔离和迁移。多个工作区指向同一文件时仍会共享会话。Core 的 `createHarness({ dbFile, workspace })` 继续使用调用者传入的路径。
+首次迁移先写入临时目录，核对五张表和文件校验值后再切换。旧文件原样保留，重复运行不会覆盖已迁移的数据。旧版程序仍会访问旧路径，请避免交替使用新旧程序。早期共用旧库的多个项目缺少可靠归属信息，升级将保留原库的完整历史。可以导出单个会话，再导入目标工作区。
+
+显式指定 `HARNESS_DB` 时继续使用指定文件，不自动迁移数据库。多个工作区指向同一文件时仍会共享会话。默认导出和备份目录仍按工作区选择。Core 的 `createHarness({ dbFile, workspace })` 继续使用调用者传入的路径。
 
 ## 验证项目隔离
 

@@ -101,7 +101,8 @@ pnpm install --frozen-lockfile
 | `./ph model` | 查看模型 ID 和接口来源 | 是 |
 | `./ph config` | 查看生效的运行参数，不显示密钥 | 否 |
 | `./ph tools` | 查看工具参数和审批要求 | 否 |
-| `./ph data` | 查看工作区、数据库、备份和归档路径 | 否 |
+| `./ph projects` | 列出已初始化的项目 | 否 |
+| `./ph project info` 或 `./ph data` | 查看工作区、数据库、备份和归档路径 | 否 |
 | `./ph export <sessionId>` | 导出 JSONL 会话 | 否 |
 | `./ph import <文件> [新会话名]` | 从 JSONL 恢复会话历史 | 否 |
 | `./ph sessions` | 列出最近会话 | 否 |
@@ -199,10 +200,11 @@ chmod 600 ~/.personalharness/config.json ~/.personalharness/auth.json
 
 ### 隔离不同项目
 
-默认数据库位于 `~/.personalharness/data/<项目 ID>/harness.db`，每个工作区独立保存会话。旧版仓库内的 `data/harness.db` 在原默认工作区首次访问时自动复制，保留原库。请先关闭旧版 CLI。
+每个工作区的数据集中在 `~/.personalharness/projects/<项目名>-<短 ID>/`。例如 `PersonalHarness-db1d2f1b/` 下面有 `project.json`、`harness.db`、`sessions/`、`backups/` 和预留的 `memory/`。首次访问时自动复制旧库和归档，原文件保留。升级前请先关闭旧版 CLI。
 
 ```bash
-./ph data
+./ph projects
+./ph project info
 ./ph data backup
 ./ph export memory --format markdown
 ```

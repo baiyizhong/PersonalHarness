@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -115,4 +115,71 @@ test('backup and restore require a valid source and never overwrite databases', 
     const out = join(root, 'out.db');
     await assert.rejects(snapshot(bad, out));
     assert.ok(!existsSync(out));
+});
+
+test('project migration prefers per-workspace data and preserves archives and later changes', async t => {
+    const { root, home } = fixture(t);
+    const { project, userDir } = dataPaths(root, {}, home);
+    const previous = join(userDir, 'data', project, 'harness.db');
+    for (const [file, text] of [[join(root, 'data', 'harness.db'), 'old'], [previous, 'latest']] as const) {
+        const store = new Store(file);
+        store.addMessage({ sessionId: 'memory', role: 'user', content: text });
+        store.close();
+    }
+    for (const dir of ['sessions', 'backups', 'memory']) {
+        const folder = join(userDir, dir, project);
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, 'saved'), dir);
+    }
+    const paths = dataPaths(root, {}, home);
+    assert.equal(paths.migrationSource, previous);
+    await prepareData(paths);
+    const meta = JSON.parse(readFileSync(join(paths.projectDir, 'project.json'), 'utf8'));
+    assert.deepEqual(meta, { id: project, name: paths.name, workspace: paths.workspace });
+    const store = new Store(paths.dbFile);
+    assert.equal(store.getMessages('memory')[0]?.content, 'latest');
+    store.close();
+    for (const dir of ['sessions', 'backups', 'memory']) {
+        assert.equal(readFileSync(join(paths.projectDir, dir, 'saved'), 'utf8'), dir);
+        assert.ok(existsSync(join(userDir, dir, project, 'saved')));
+    }
+    writeFileSync(join(paths.exportsDir, 'saved'), 'changed');
+    await prepareData(dataPaths(root, {}, home));
+    assert.equal(readFileSync(join(paths.exportsDir, 'saved'), 'utf8'), 'changed');
+});
+
+test('project commands show readable names, and separate workspaces with the same name', t => {
+    const { root, cli } = fixture(t);
+    const a = join(root, 'a', '同名项目');
+    const b = join(root, 'b', '同名项目');
+    assert.deepEqual(cli(a, 'projects'), []);
+    const info = cli(a, 'project', 'info');
+    assert.equal(info.projectDir, join(info.userDir, 'projects', '同名项目-' + info.project.slice(0, 8)));
+    assert.ok(!existsSync(info.projectDir));
+    cli(a, 'sessions');
+    cli(b, 'sessions');
+    const list = cli(a, 'projects');
+    assert.equal(list.length, 2);
+    assert.notEqual(list[0].id, list[1].id);
+    assert.notEqual(list[0].projectDir, list[1].projectDir);
+    assert.equal(cli(b, 'data').dbFile, join(cli(b, 'project', 'info').projectDir, 'harness.db'));
+});
+
+test('failed project migration never publishes partial data and can be retried', async t => {
+    const { root, home } = fixture(t);
+    const { project, userDir } = dataPaths(root, {}, home);
+    const folder = join(userDir, 'data', project);
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, 'harness.db');
+    writeFileSync(file, 'broken');
+    const paths = dataPaths(root, {}, home);
+    await assert.rejects(prepareData(paths));
+    assert.ok(!existsSync(paths.projectDir));
+    assert.equal(readFileSync(file, 'utf8'), 'broken');
+    writeFileSync(file, '');
+    new Store(file).close();
+    await prepareData(paths);
+    assert.ok(existsSync(paths.dbFile));
+    writeFileSync(join(paths.projectDir, 'project.json'), '{}');
+    assert.throws(() => dataPaths(root, {}, home), /元数据/);
 });

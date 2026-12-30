@@ -22,7 +22,8 @@ ph → CLI → createHarness → HarnessRuntime
 ```text
 packages/
 ├── cli/src/
-│   ├── data.ts                   用户目录、工作区标识与迁移入口
+│   ├── data.ts                   路径选择与迁移入口
+│   ├── projects.ts               项目标识、元数据、目录迁移
 │   ├── archive.ts                JSONL 导入与会话导出
 │   ├── approval.ts               会话名查找、摘要与终端确认
 │   └── main.ts

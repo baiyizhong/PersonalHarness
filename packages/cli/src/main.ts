@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { listProjects } from './projects.ts';
 import { dataPaths, dataCommand, prepareData } from './data.ts';
 import { exportSession, importSession } from './archive.ts';
 import { handleApproval, summary } from './approval.ts';
@@ -10,6 +11,8 @@ const root = path.resolve(import.meta.dirname, '../../..');
 const help = `PersonalHarness ${pkg.version}
 
 用法
+  ph projects                         列出已初始化的项目与路径
+  ph project info                     查看当前项目和完整 ID
   ph data                             查看工作区、数据库和归档路径
   ph data migrate                     提前迁移旧库，保留原文件
   ph data backup [文件]               备份当前数据库
@@ -58,6 +61,8 @@ async function execute(args: string[]) {
     if (command === 'model') return describeModel(config().provider());
     const paths = dataPaths(root);
     const { dbFile, workspace } = paths;
+    if (command === 'projects') return listProjects(paths.userDir);
+    if (command === 'project' && id === 'info') return paths;
     if (command === 'data') return dataCommand(paths, args.slice(1));
     if (command === 'tools') return new ToolRegistry(workspace, config().settings.tools).list();
     if (command === 'run' || command === 'chat' || command === 'approve') {
@@ -88,7 +93,7 @@ async function execute(args: string[]) {
     if (!command || !['export', 'import', 'sessions', 'history', 'events', 'pending'].includes(command)) {
         throw new Error('未知命令 ' + command + '，请运行 ph --help');
     }
-    await prepareData(paths);
+    await prepareData(paths, command === 'export');
     const store = new Store(dbFile);
     try {
         switch (command) {
