@@ -37,22 +37,28 @@ export async function handleApproval(store: Store, runtime: HarnessRuntime, args
     if (!run) throw new Error('审批对应的运行不存在');
     // Pin the decision to the approval shown, even if another CLI advances the run.
     const expired = !(Date.parse(pending.expiresAt) > Date.now());
-    const action = choice ?? (expired ? 'deny' : await confirm(run.session_id, pending));
+    const action = choice ?? (expired ? 'deny' : await confirm(run.session_id, pending, runtime.stream?.signal));
     return runtime.approve(pending.runId, action, pending.id);
 }
 
-async function confirm(session: string, pending: Pending) {
+async function confirm(session: string, pending: Pending, signal?: AbortSignal) {
     if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('非交互终端请明确指定 approve 或 deny');
     const ui = createInterface({ input: process.stdin, output: process.stderr });
+    const interrupt = new AbortController();
+    ui.once('SIGINT', () => interrupt.abort());
+    const stop = signal ? AbortSignal.any([signal, interrupt.signal]) : interrupt.signal;
     try {
         console.error(summary(session, pending));
         while (true) {
-            const answer = (await ui.question('[Y] 批准  [N] 拒绝  [V] 完整参数  [Q] 保留待审批 > ')).trim().toLowerCase();
+            const answer = (await ui.question('[Y] 批准  [N] 拒绝  [V] 完整参数  [Q] 保留待审批 > ', { signal: stop })).trim().toLowerCase();
             if (answer === 'y') return 'approve';
             if (answer === 'n') return 'deny';
             if (answer === 'q') throw new Error('未作决定，已保留待审批操作');
             if (answer === 'v') console.error(quote(pending.args, 2));
         }
+    } catch (error) {
+        if (stop.aborted) throw new Error('未作决定，已保留待审批操作');
+        throw error;
     } finally {
         ui.close();
     }

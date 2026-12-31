@@ -1,18 +1,20 @@
 import type { Message } from './types.ts';
-import type { Decision, Provider } from '../models/provider.ts';
+import type { Decision, Provider, StreamOptions } from '../models/provider.ts';
 import type { Registry, Tool, ToolCall } from '../tools/types.ts';
 export type Position = { step: number; toolCalls: number };
+type Cancelled = { kind: 'cancelled'; step: number };
 type Failure = { kind: 'failed'; error: unknown };
 export type ApprovedCall = { tool: Tool; call: ToolCall };
 export type Resume = { approved: ApprovedCall; remaining: ToolCall[] };
 type Pause = { kind: 'approval'; step: number } & ApprovedCall;
-export type BatchResult = Failure | Pause | { kind: 'done'; toolCalls: number };
-type LoopResult = Failure | Pause
+export type BatchResult = Cancelled | Failure | Pause | { kind: 'done'; toolCalls: number };
+type LoopResult = Cancelled | Failure | Pause
     | { kind: 'final'; step: number; content: string }
     | { kind: 'incomplete'; step: number; reason: string; content?: string };
 
 interface LoopOptions {
     model: Provider;
+    stream?: StreamOptions;
     toolsEnabled?: boolean;
     registry: Pick<Registry, 'list'>;
     maxSteps: number;
@@ -40,7 +42,9 @@ export async function agentLoop(
         toolCalls = batch.toolCalls;
     }
 
+    const signal = options.stream?.signal;
     while (true) {
+        if (signal?.aborted) return { kind: 'cancelled', step };
         if (step >= options.maxSteps) return { kind: 'incomplete', step, reason: '已达到最大步骤' };
 
         step++;
@@ -49,10 +53,14 @@ export async function agentLoop(
         const messages = options.beginStep(step);
         let decision: Decision;
         try {
-            decision = await options.model.decide(messages, reason || options.toolsEnabled === false ? [] : options.registry.list(), reason);
+            const tools = reason || options.toolsEnabled === false ? [] : options.registry.list();
+            decision = await options.model.decide(messages, tools, reason, options.stream);
+            options.stream?.onStepEnd?.();
         } catch (error) {
+            if (signal?.aborted) return { kind: 'cancelled', step };
             return { kind: 'failed', error };
         }
+        if (signal?.aborted) return { kind: 'cancelled', step };
         options.onResponse(step, decision);
         if (decision.kind === 'final') {
             return reason ? { kind: 'incomplete', step, reason, content: decision.content }

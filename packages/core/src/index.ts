@@ -22,7 +22,7 @@ export { snapshot } from './storage/snapshot.ts';
 export * from './tools/registry.ts';
 export { ToolAccessError, argsHash, stableJson, validateArgs } from './tools/validation.ts';
 
-export interface HarnessOptions extends Pick<RuntimeOptions, 'policy' | 'maxSteps' | 'maxToolCalls' | 'approvalTtlMs'> {
+export interface HarnessOptions extends Pick<RuntimeOptions, 'stream' | 'policy' | 'maxSteps' | 'maxToolCalls' | 'approvalTtlMs'> {
     dbFile: string;
     sessionsDir?: string;
     workspace: string;
@@ -41,7 +41,7 @@ export function createHarness({ dbFile, workspace, model, config, sessionsDir, .
     const registry = new ToolRegistry(workspace, settings.tools);
     const store = new Store(dbFile, sessionsDir ? { ...settings.storage, directory: sessionsDir } : undefined);
     const runtime = new HarnessRuntime({
-        store, model, registry, policy: options.policy,
+        store, model, registry, stream: options.stream, policy: options.policy,
         maxSteps: options.maxSteps ?? settings.agent.maxSteps,
         maxToolCalls: options.maxToolCalls ?? settings.agent.maxToolCalls,
         approvalTtlMs: options.approvalTtlMs ?? settings.agent.approvalTtlMs,

@@ -70,7 +70,12 @@ export async function dispatchBatch(
 ): Promise<BatchResult> {
     const { journal } = options;
     const calls = approved ? [approved.call, ...pending] : pending;
+    function cancelFrom(index: number): BatchResult {
+        journal.skip(calls.slice(index), '用户取消');
+        return { kind: 'cancelled', step };
+    }
     for (const [index, call] of calls.entries()) {
+        if (options.context.signal?.aborted) return cancelFrom(index);
         // Only the verified head was counted before the pause. The tail gets normal policy checks.
         const resumed = index === 0 ? approved : undefined;
         if (!resumed) {
@@ -82,11 +87,13 @@ export async function dispatchBatch(
         }
 
         const action = await prepare(options, call, step, resumed?.tool);
+        if (options.context.signal?.aborted) return cancelFrom(index);
         if (action.kind === 'approval') return { kind: 'approval', step, tool: action.tool, call };
         const result = action.kind === 'error' ? action.problem
             : await execute(options.context, action.tool, call, Boolean(resumed));
         // Persistence failures must never trigger a second execution.
         journal.toolResult(call, result);
+        if (options.context.signal?.aborted) return cancelFrom(index + 1);
         if (typeof result !== 'string' && !result.recoverable) {
             journal.skip(calls.slice(index + 1), result.message);
             return { kind: 'failed', error: result.message };

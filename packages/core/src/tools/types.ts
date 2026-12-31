@@ -17,6 +17,7 @@ export interface ToolSpec {
 }
 
 export interface ToolContext {
+    signal?: AbortSignal;
     runId: string;
     sessionId: string;
     workspace: string;

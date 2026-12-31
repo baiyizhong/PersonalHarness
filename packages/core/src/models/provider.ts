@@ -12,6 +12,12 @@ export type Decision = ResponseInfo & (
     | ({ kind: 'tool_call' } & ToolCall)
     | { kind: 'tool_calls'; calls: ToolCall[] });
 
+export interface StreamOptions {
+    onText(text: string): void | Promise<void>;
+    onStepEnd?(): void;
+    signal?: AbortSignal;
+}
+
 export interface Provider {
-    decide(messages: readonly Message[], tools: readonly ToolSpec[], finishReason?: string): Promise<Decision>;
+    decide(messages: readonly Message[], tools: readonly ToolSpec[], finishReason?: string, stream?: StreamOptions): Promise<Decision>;
 }

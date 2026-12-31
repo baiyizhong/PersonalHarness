@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Settings } from '../config/settings.ts';
 import { text, ToolAccessError } from './validation.ts';
 
-export function commandTool(run: (command: string) => Promise<string>): Tool {
+export function commandTool(run: (command: string, signal?: AbortSignal) => Promise<string>): Tool {
     return {
         id: 'shell.readonly',
         description: '执行受限的只读命令，不启用 shell 解释器',
@@ -14,7 +14,7 @@ export function commandTool(run: (command: string) => Promise<string>): Tool {
             type: 'object', required: ['command'],
             properties: { command: { type: 'string', maxLength: 200 } },
         },
-        execute: async ({ command }) => run(text(command)),
+        execute: async ({ command }, context) => run(text(command), context.signal),
     };
 }
 
@@ -34,7 +34,7 @@ function terminateCommand(child: ChildProcess) {
     catch { child.kill('SIGKILL'); }
 }
 
-export function runReadonlyCommand(workspace: string, limits: Settings['tools']['command'], command: string): Promise<string> {
+export function runReadonlyCommand(workspace: string, limits: Settings['tools']['command'], command: string, signal?: AbortSignal): Promise<string> {
     if (/[;&|><`$()]/.test(command)) throw new ToolAccessError('命令包含被禁止的 shell 元字符');
     const argv = command.trim().split(/\s+/).filter(Boolean);
     const allowed = [
@@ -46,6 +46,7 @@ export function runReadonlyCommand(workspace: string, limits: Settings['tools'][
     const [program, ...args] = argv;
     if (!program) throw new Error('命令不能为空');
     return new Promise<string>((resolve, reject) => {
+        signal?.throwIfAborted();
         const child = spawn(program, args, {
             cwd: workspace, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
             detached: process.platform !== 'win32',
@@ -55,6 +56,9 @@ export function runReadonlyCommand(workspace: string, limits: Settings['tools'][
         const stderr: Buffer[] = [];
         let bytes = 0;
         let stopped = false;
+        const cancel = () => stop('用户取消');
+        signal?.addEventListener('abort', cancel, { once: true });
+        child.once('close', () => signal?.removeEventListener('abort', cancel));
         function stop(reason: string) {
             if (stopped) return;
             stopped = true;

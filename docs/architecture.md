@@ -1,5 +1,7 @@
 # PersonalHarness v0.2.5 架构
 
+[v0.2.5 技术评审](review/overview.md) 记录当前行为、复现证据和建议改造。下文描述已有实现。
+
 ## 调用关系
 
 ```text

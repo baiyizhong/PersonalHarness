@@ -1,3 +1,4 @@
+import { terminalStream } from './stream.ts';
 import path from 'node:path';
 import { listProjects } from './projects.ts';
 import { dataPaths, dataCommand, prepareData } from './data.ts';
@@ -20,6 +21,7 @@ const help = `PersonalHarness ${pkg.version}
   ph export <sessionId> [--format jsonl|markdown]  导出会话
   ph import <文件.jsonl> [新会话名]   导入会话历史
   ph config                           查看生效的运行参数，不含凭据
+  ph --stream run|chat|approve ...    逐段显示正文，Ctrl+C 取消
   ph [--set key=value] run ...        临时覆盖参数，可重复指定
   ph model                            查看当前模型和接口域名
   ph tools                            列出工具及审批要求
@@ -37,6 +39,7 @@ const help = `PersonalHarness ${pkg.version}
   ph --version                        查看版本
 
 示例
+  ph --stream chat demo "你好"
   ph run demo "计算 12*8"
   ph run demo "写入 hello.txt 内容为你好"
   ph pending demo
@@ -51,13 +54,25 @@ function required(value: string | undefined, name: string): string {
 
 async function execute(args: string[]) {
     const overrides = new Map<string, string>();
-    while (args[0] === '--set') {
+    let streaming = false;
+    while (args[0] === '--set' || args[0] === '--stream') {
+        if (args[0] === '--stream') {
+            streaming = true;
+            args = args.slice(1);
+            continue;
+        }
         const pair = args[1] ?? '';
         const split = pair.indexOf('=');
         if (split < 1) throw new Error('请使用 --set agent.maxSteps=4');
         overrides.set(pair.slice(0, split), pair.slice(split + 1));
         args = args.slice(2);
     }
+    const canStream = ['run', 'chat', 'approve'].includes(args[0] ?? '');
+    if (canStream && args[1] === '--stream') {
+        streaming = true;
+        args = [args[0]!, ...args.slice(2)];
+    }
+    if (streaming && !canStream) throw new Error('--stream 仅支持 run、chat 和 approve');
     const [command, id] = args;
     const config = () => loadConfig(process.env, undefined, overrides);
     if (command === 'config') return config().settings;
@@ -81,8 +96,10 @@ async function execute(args: string[]) {
         const profile = config();
         const model = profile.provider();
         await prepareData(paths);
-        const app = createHarness({ dbFile, workspace, config: profile, model, sessionsDir });
+        const terminal = streaming ? terminalStream() : undefined;
+        const app = createHarness({ dbFile, workspace, config: profile, model, sessionsDir, stream: terminal?.options });
         try {
+            terminal?.listen();
             const result = input === undefined
                 ? await handleApproval(app.store, app.runtime, args.slice(1))
                 : await app.runtime.run(target, input, { tools: command !== 'chat' });
@@ -90,11 +107,16 @@ async function execute(args: string[]) {
                 const pending = app.store.getPendingApproval(result.runId);
                 if (pending) {
                     result.message = summary(result.sessionId, pending);
-                    if (process.stderr.isTTY) console.error(result.message);
+                    if (!terminal && process.stderr.isTTY) console.error(result.message);
                 }
+            }
+            if (terminal) {
+                terminal.finish(result);
+                return;
             }
             return result;
         } finally {
+            terminal?.close();
             app.close();
         }
     }
@@ -143,7 +165,8 @@ export async function main(args: string[]): Promise<void> {
         return;
     }
     try {
-        console.log(JSON.stringify(await execute(args), null, 2));
+        const result = await execute(args);
+        if (result !== undefined) console.log(JSON.stringify(result, null, 2));
     } catch (error) {
         console.error(error instanceof PendingApprovalError ? summary(error.sessionId, error.approval) : errorMessage(error));
         process.exitCode = 1;

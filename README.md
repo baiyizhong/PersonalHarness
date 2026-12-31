@@ -62,6 +62,18 @@ pnpm install --frozen-lockfile
 
 当前没有跨会话长期记忆。换一个会话名会开始新对话。用 `./ph history memory` 查看已保存的消息。仍在有效期内的待审批操作会阻止同一会话启动新任务。
 
+## 流式输出
+
+```bash
+./ph --stream chat demo "用三句话介绍你自己"
+./ph --stream run demo "用计算器计算 12*8，并解释结果"
+./ph --stream approve demo  # 有待审批操作时使用
+```
+
+`--stream` 逐段输出正文，工具调用前的说明和最终回答分行显示。审批提示和错误写入标准错误。运行中按 Ctrl+C 取消，已执行的工具不会回滚。默认不加参数时，原有 JSON 输出保持不变。
+
+接口需要支持 OpenAI 兼容的 Chat Completions 流。断流时已显示的片段不会作为完整回答写入历史。详见[流式响应与验证](docs/streaming.md)。
+
 ## 写入审批
 
 试着让模型在工作区创建一个文件。默认工作区是仓库下的 `workspace/`。
@@ -98,6 +110,7 @@ pnpm install --frozen-lockfile
 | `./ph run <sessionId> "消息"` | 开始或接续会话 | 是 |
 | `./ph chat <sessionId> "消息"` | 仅对话，禁用工具 | 是 |
 | `./ph approve <sessionId或runId> [approve\|deny]` | 处理一笔审批 | 是 |
+| `./ph --stream run\|chat\|approve …` | 逐段显示模型正文 | 是 |
 | `./ph model` | 查看模型 ID 和接口来源 | 是 |
 | `./ph config` | 查看生效的运行参数，不显示密钥 | 否 |
 | `./ph tools` | 查看工具参数和审批要求 | 否 |
@@ -224,7 +237,7 @@ SQLite 保存完整运行记录。`sessions/<UUID>.jsonl` 自动跟随会话更�
 
 [Agent Loop](packages/core/src/agent/loop.ts) 驱动每轮模型决策。[执行器](packages/core/src/agent/executor.ts) 校验参数和权限，需要确认时由[审批模块](packages/core/src/policy/approval.ts) 保存进度。批准后，先执行获批工具及本批剩余调用，再请求模型。
 
-**v0.2.5** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。连续交互式对话、流式输出、自动压缩、长期记忆和 MCP 仍在规划中。
+**v0.2.5** 提供文件列表、读取、写入、四则运算和白名单命令共 5 个工具。命令直接启动进程，尚无进程沙箱，请只在可信目录运行。连续交互式对话、自动压缩、长期记忆和 MCP 仍在规划中。
 
 | 命令 | 验证范围 |
 | --- | --- |
