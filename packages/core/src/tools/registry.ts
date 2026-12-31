@@ -39,14 +39,14 @@ export class ToolRegistry implements Registry {
             this.register(tool);
         }
         this.register(calculatorTool());
-        this.register(commandTool(command => this.runReadonlyCommand(command)));
+        this.register(commandTool((command, signal) => this.runReadonlyCommand(command, signal)));
     }
 
     safePath(requestedPath: unknown) {
         return safePath(this.workspace, requestedPath);
     }
 
-    runReadonlyCommand(command: string) {
-        return runReadonlyCommand(this.workspace, this.limits.command, command);
+    runReadonlyCommand(command: string, signal?: AbortSignal) {
+        return runReadonlyCommand(this.workspace, this.limits.command, command, signal);
     }
 }

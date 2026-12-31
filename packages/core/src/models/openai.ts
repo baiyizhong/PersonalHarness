@@ -1,7 +1,8 @@
 import type { Message } from '../agent/types.ts';
-import type { Decision, Provider } from './provider.ts';
+import type { Decision, Provider, StreamOptions } from './provider.ts';
 import type { ToolSpec } from '../tools/types.ts';
 import { defaults, type Settings } from '../config/settings.ts';
+import { decodeStream } from './openai-stream.ts';
 import { postJson } from './http.ts';
 import { decodeResponse, encodeRequest } from './openai-codec.ts';
 
@@ -30,13 +31,25 @@ export class OpenAICompatibleModel implements Provider {
         this.timeoutMs = timeoutMs;
     }
 
-    async decide(messages: readonly Message[], tools: readonly ToolSpec[], finishReason?: string): Promise<Decision> {
+    async decide(messages: readonly Message[], tools: readonly ToolSpec[], finishReason?: string, stream?: StreamOptions): Promise<Decision> {
         const body = encodeRequest(this.model, this.temperature, messages, tools, finishReason);
-        const { data, rateLimitRetries } = await postJson(this.baseUrl + '/chat/completions', body, {
+        const { response, rateLimitRetries, signal } = await postJson(this.baseUrl + '/chat/completions', stream
+            ? { ...body, stream: true, stream_options: { include_usage: true } } : body, {
+            signal: stream?.signal,
             headers: { Authorization: 'Bearer ' + this.#apiKey },
             timeoutMs: this.timeoutMs,
             maxRetries: this.maxRetries,
         });
-        return decodeResponse(data, this.model, rateLimitRetries);
+        if (stream && !response.headers.get('content-type')?.includes('application/json')) {
+            if (!response.body) throw new Error('模型流式响应为空');
+            return decodeStream(response.body, this.model, rateLimitRetries, { ...stream, signal });
+        }
+        const data: unknown = await response.json().catch(() => {
+            signal.throwIfAborted();
+            throw new Error('模型响应不是有效 JSON');
+        });
+        const decision = decodeResponse(data, this.model, rateLimitRetries);
+        if (stream && decision.kind === 'final') await stream.onText(decision.content);
+        return decision;
     }
 }

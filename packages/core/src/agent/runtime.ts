@@ -1,6 +1,6 @@
 import { EventType } from './events.ts';
 import { RunStatus, type RunResult } from './types.ts';
-import type { Provider } from '../models/provider.ts';
+import type { Provider, StreamOptions } from '../models/provider.ts';
 import type { Policy } from '../policy/types.ts';
 import { errorMessage, nowIso } from '../shared.ts';
 import type { Registry, Tool, ToolArgs } from '../tools/types.ts';
@@ -20,6 +20,7 @@ export interface RuntimeOptions {
     store: Pick<Store, 'getRun' | 'createRun' | 'updateRun' | 'addMessage' | 'getMessages'
         | 'addEvent' | 'createApproval' | 'getPendingApproval' | 'getPendingApprovalForSession' | 'resolveApproval'>;
     model: Provider;
+    stream?: StreamOptions;
     registry: Registry;
     policy?: Policy;
     maxSteps?: number;
@@ -30,17 +31,19 @@ export interface RuntimeOptions {
 export class HarnessRuntime {
     readonly store: RuntimeOptions['store'];
     readonly model: Provider;
+    readonly stream?: StreamOptions;
     readonly registry: Registry;
     readonly policy: Policy;
     readonly maxSteps: number;
     readonly maxToolCalls: number;
     readonly approvalTtlMs: number;
 
-    constructor({ store, model, registry, policy = new PolicyEngine(),
+    constructor({ store, model, stream, registry, policy = new PolicyEngine(),
         maxSteps = defaults.agent.maxSteps, maxToolCalls = defaults.agent.maxToolCalls,
         approvalTtlMs = defaults.agent.approvalTtlMs }: RuntimeOptions) {
         this.store = store;
         this.model = model;
+        this.stream = stream;
         this.registry = registry;
         this.policy = policy;
         this.maxSteps = maxSteps;
@@ -79,15 +82,19 @@ export class HarnessRuntime {
         const runId = run.id;
         const limits = this.limits(run.pendingTool?.limits);
         const journal = runJournal(store, run);
-        const context = { runId, sessionId: run.session_id, workspace: registry.workspace };
+        const context = { runId, sessionId: run.session_id, workspace: registry.workspace, signal: this.stream?.signal };
         const executor = { journal, context, registry, policy, maxToolCalls: limits.maxToolCalls };
         const start = { step: run.step, toolCalls: run.tool_calls };
         const outcome = await agentLoop(start, {
-            model, registry, toolsEnabled, ...limits, ...journal,
+            model, registry, toolsEnabled, stream: this.stream, ...limits, ...journal,
             dispatch: (calls, position, approved) => dispatchBatch(executor, calls, position, approved),
         }, resume);
 
         switch (outcome.kind) {
+            case 'cancelled':
+                store.updateRun(runId, { status: RunStatus.CANCELLED, pending_tool_json: null, error: '用户取消' });
+                store.addEvent(runId, EventType.RUN_FINISHED, { status: RunStatus.CANCELLED, step: outcome.step, reason: '用户取消' });
+                return this.result(this.requireRun(runId));
             case 'failed':
                 return this.fail(runId, outcome.error);
             case 'approval':

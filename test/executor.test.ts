@@ -72,3 +72,16 @@ test('executor propagates a journal failure after execution without retrying or 
     );
     assert.deepEqual(trace, ['execute a', 'persist']);
 });
+
+test('cancellation during tool execution preserves its result and skips the rest', async () => {
+    const { trace, tool, call, options } = fixture();
+    const controller = new AbortController();
+    options.context.signal = controller.signal;
+    tool.execute = async () => {
+        controller.abort();
+        return 'done';
+    };
+    const result = await dispatchBatch(options, [call('b')], { step: 1, toolCalls: 1 }, { tool, call: call('a') });
+    assert.deepEqual(result, { kind: 'cancelled', step: 1 });
+    assert.deepEqual(trace, ['result a', 'skip b']);
+});
